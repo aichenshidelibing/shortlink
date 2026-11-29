@@ -41,7 +41,10 @@ def dispatch(name, args, via_sudo=False):
         return 0
     if name == "docker":
         if args == ["buildx", "version"]:
-            return 0 if state["available"] else 1
+            if state["available"]:
+                print("github.com/docker/buildx v" + state["version"])
+                return 0
+            return 1
         if args == ["compose", "version"]:
             return 0
         return 97
@@ -56,9 +59,20 @@ def dispatch(name, args, via_sudo=False):
         if args[0] == "install" and args[-1] == state["successful_package"]:
             if state["usable_after_install"]:
                 state["available"] = True
+                state["version"] = state["installed_version"]
                 state_file.write_text(json.dumps(state))
             return 0
         return 100
+    if name == "curl":
+        output = args[args.index("-o") + 1] if "-o" in args else None
+        if output:
+            Path(output).write_bytes(b"mock-buildx")
+        if state.get("official_download"):
+            state["available"] = True
+            state["version"] = state["installed_version"]
+            state_file.write_text(json.dumps(state))
+            return 0
+        return 1
     return 96
 
 raise SystemExit(dispatch(Path(sys.argv[0]).name, sys.argv[1:]))
@@ -73,8 +87,9 @@ class BuildxSandbox:
         self.root = pathlib.Path(self.temporary.name)
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        state = dict(uid=0, available=False, distro_docker=False, update_status=0,
-                     successful_package="docker-buildx-plugin", usable_after_install=True)
+        state = dict(uid=0, available=False, version="0.17.0", installed_version="0.17.0",
+                     distro_docker=False, update_status=0, successful_package="docker-buildx-plugin",
+                     usable_after_install=True, official_download=False)
         state.update(overrides)
         self.state_file = self.root / "state.json"
         self.state_file.write_text(json.dumps(state))
@@ -88,7 +103,10 @@ class BuildxSandbox:
             command.chmod(0o755)
         # These tools only read local files or run the script's Python version check.
         for name, executable in (("python3", sys.executable), ("dirname", shutil.which("dirname")),
-                                 ("cat", shutil.which("cat"))):
+                                 ("cat", shutil.which("cat")), ("install", shutil.which("install")),
+                                 ("mkdir", shutil.which("mkdir")), ("mktemp", shutil.which("mktemp")),
+                                 ("rm", shutil.which("rm")), ("uname", shutil.which("uname")),
+                                 ("tr", shutil.which("tr"))):
             (self.bin / name).symlink_to(executable)
         self.env = dict(os.environ, PATH=str(self.bin), MOCK_STATE=str(self.state_file),
                         MOCK_LOG=str(self.log), SHORTLINK_ENV_FILE=".env",
@@ -162,6 +180,39 @@ class BuildxInstallation(unittest.TestCase):
             self.assert_ready(sandbox.run_helper())
             self.assertEqual([(call["command"], call["args"]) for call in sandbox.calls()],
                              [("docker", ["buildx", "version"])])
+
+    def test_buildx_version_at_minimum_does_not_install_packages(self):
+        with BuildxSandbox(available=True, version="0.17.0") as sandbox:
+            self.assert_ready(sandbox.run_helper())
+            self.assertEqual(sandbox.calls("apt-get"), [])
+
+    def test_buildx_version_above_minimum_does_not_install_packages(self):
+        with BuildxSandbox(available=True, version="0.20.1") as sandbox:
+            self.assert_ready(sandbox.run_helper())
+            self.assertEqual(sandbox.calls("apt-get"), [])
+
+    def test_old_buildx_is_upgraded_and_rechecked(self):
+        with BuildxSandbox(available=True, version="0.13.1", installed_version="0.17.0") as sandbox:
+            self.assert_ready(sandbox.run_helper())
+            self.assertEqual(sandbox.installed_packages(), ["docker-buildx-plugin"])
+            self.assertGreaterEqual(len(sandbox.calls("docker")), 2)
+
+    def test_old_package_is_replaced_by_official_release_when_still_too_old(self):
+        with BuildxSandbox(available=True, version="0.13.1", installed_version="0.17.0",
+                           usable_after_install=False, official_download=True) as sandbox:
+            sandbox.env["SHORTLINK_BUILDX_PLUGIN_DIR"] = str(sandbox.root / "plugins")
+            self.assert_ready(sandbox.run_helper())
+            self.assertEqual(sandbox.installed_packages(), ["docker-buildx-plugin", "docker-buildx"])
+            self.assertTrue((sandbox.root / "plugins" / "docker-buildx").exists())
+
+    def test_old_buildx_and_failed_upgrade_stops_before_compose(self):
+        with BuildxSandbox(available=True, version="0.13.1", usable_after_install=False) as sandbox:
+            result = sandbox.run_installer()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual((sandbox.root / ".env").read_text(), "ORIGINAL_VALUE=preserve-me\n")
+            docker_calls = [call["args"] for call in sandbox.calls("docker")]
+            self.assertIn(["compose", "version"], docker_calls)
+            self.assertFalse(any("up" in args or "down" in args for args in docker_calls))
 
     def test_root_installs_official_apt_package_without_sudo(self):
         with BuildxSandbox() as sandbox:

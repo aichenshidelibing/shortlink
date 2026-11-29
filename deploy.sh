@@ -36,10 +36,43 @@ detect_compose() {
 }
 
 ensure_buildx() {
-    docker buildx version >/dev/null 2>&1 && return 0
-    echo -e "${YELLOW}>>> Docker Buildx 不可用，尝试自动安装...${NC}"
+    local minimum_version="${SHORTLINK_MIN_BUILDX_VERSION:-0.17.0}"
+    local detected_version=""
+    local plugin_dir="${SHORTLINK_BUILDX_PLUGIN_DIR:-/usr/local/lib/docker/cli-plugins}"
+    local official_version="${SHORTLINK_BUILDX_VERSION:-0.17.0}"
     local -a elevate=() packages=(docker-buildx-plugin docker-buildx) install_args=(install -y)
     local manager="" package
+
+    buildx_version() {
+        local output
+        output="$(docker buildx version 2>/dev/null)" || return 1
+        if [[ "$output" =~ ([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+            printf '%s.%s.%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+            return 0
+        fi
+        return 1
+    }
+
+    version_at_least() {
+        local current="$1" required="$2"
+        local c_major c_minor c_patch r_major r_minor r_patch
+        IFS=. read -r c_major c_minor c_patch <<<"$current"
+        IFS=. read -r r_major r_minor r_patch <<<"$required"
+        [[ "$c_major" =~ ^[0-9]+$ && "$c_minor" =~ ^[0-9]+$ && "$c_patch" =~ ^[0-9]+$ ]] || return 1
+        [[ "$r_major" =~ ^[0-9]+$ && "$r_minor" =~ ^[0-9]+$ && "$r_patch" =~ ^[0-9]+$ ]] || return 1
+        (( c_major > r_major ||
+           (c_major == r_major && c_minor > r_minor) ||
+           (c_major == r_major && c_minor == r_minor && c_patch >= r_patch) ))
+    }
+
+    if detected_version="$(buildx_version)" && version_at_least "$detected_version" "$minimum_version"; then
+        return 0
+    fi
+    if [ -n "$detected_version" ]; then
+        echo -e "${YELLOW}>>> Docker Buildx 版本 ${detected_version} 过低，需要 ${minimum_version} 或更高，尝试自动升级...${NC}"
+    else
+        echo -e "${YELLOW}>>> Docker Buildx 不可用，尝试自动安装...${NC}"
+    fi
     if [ "$(id -u)" != "0" ]; then
         if command -v sudo >/dev/null 2>&1; then
             elevate=(sudo)
@@ -70,19 +103,50 @@ ensure_buildx() {
     if [ -n "$manager" ]; then
         for package in "${packages[@]}"; do
             echo -e "${BLUE}>>> 使用 ${manager} 安装 ${package} ...${NC}"
-            if "${elevate[@]}" "$manager" "${install_args[@]}" "$package" && docker buildx version >/dev/null 2>&1; then
+            if "${elevate[@]}" "$manager" "${install_args[@]}" "$package" && \
+                detected_version="$(buildx_version)" && version_at_least "$detected_version" "$minimum_version"; then
                 echo -e "${GREEN}✓ Docker Buildx 已安装并通过检查${NC}"
                 return 0
             fi
         done
     fi
+
+    echo -e "${BLUE}>>> 尝试从 Docker 官方 Buildx 发布包安装 ${official_version} ...${NC}"
+    local os arch url temporary
+    os="$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+    arch="$(uname -m 2>/dev/null)"
+    case "$arch" in
+        x86_64|amd64) arch=amd64 ;;
+        aarch64|arm64) arch=arm64 ;;
+        armv7l|armv7) arch=arm-v7 ;;
+        armv6l|armv6) arch=arm-v6 ;;
+        ppc64le) arch=ppc64le ;;
+        s390x) arch=s390x ;;
+        *) arch="" ;;
+    esac
+    if [ "$os" = linux ] && [ -n "$arch" ] && command -v curl >/dev/null 2>&1; then
+        temporary="$(mktemp)"
+        url="https://github.com/docker/buildx/releases/download/v${official_version}/buildx-v${official_version}.linux-${arch}"
+        if curl -fsSL "$url" -o "$temporary"; then
+            if "${elevate[@]}" mkdir -p "$plugin_dir" && \
+                "${elevate[@]}" install -m 0755 "$temporary" "$plugin_dir/docker-buildx"; then
+                detected_version="$(buildx_version)" || true
+                if [ -n "$detected_version" ] && version_at_least "$detected_version" "$minimum_version"; then
+                    rm -f "$temporary"
+                    echo -e "${GREEN}✓ Docker Buildx ${detected_version} 已安装并通过检查${NC}"
+                    return 0
+                fi
+            fi
+        fi
+        rm -f "$temporary"
+    fi
     {
-        echo -e "${RED}Docker Buildx 自动安装失败，已在写入配置和启动服务前停止${NC}"
+        echo -e "${RED}Docker Buildx 自动安装或升级失败，已在写入配置和启动服务前停止${NC}"
         echo "请按 Docker 的安装来源安装对应插件（非 root 用户需加 sudo）："
         echo "  Docker 官方 APT 仓库: apt-get update && apt-get install -y docker-buildx-plugin"
         echo "  Debian/Ubuntu 发行版仓库: apt-get update && apt-get install -y docker-buildx"
         echo "  Docker 官方 RPM 仓库: dnf install -y docker-buildx-plugin"
-        echo "确认 docker buildx version 成功后，重新运行 bash deploy.sh。"
+        echo "确认 docker buildx version 至少为 ${minimum_version} 后，重新运行 bash deploy.sh。"
     } >&2
     return 1
 }
