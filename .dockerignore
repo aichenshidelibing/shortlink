@@ -6,3 +6,10 @@ configs/config.yaml
 build/
 server
 *.log
+
+.shortlink-state*
+.shortlink-operation.lock
+.shortlink-backups
+.shortlink-upgrade-backup-*
+__pycache__
+*.pyc

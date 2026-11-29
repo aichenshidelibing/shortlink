@@ -95,7 +95,7 @@ createApp({
       mod_enabled: false, mod_openai_key: '', mod_auto_delete: false,
       bot_mode: 'off', bot_min_trust: 0.7, bot_min_reports: 5, bot_max_auto_daily: 100,
       report_daily_limit: 20, report_min_interval: 5,
-      version: 'BETA2.0-ALPHA', favicon_url: '', public_messages: [],
+      version: '1.5', favicon_url: '', public_messages: [],
       ttl_default_seconds: 0, ttl_max_seconds: 31536000, ttl_allow_never: true, ttl_options_selected: [0,3600,86400,604800,2592000], ttl_custom_default: 3600, ttl_custom_max: 31536000,
       domain_allowlist: '', domain_blocklist: '', risk_interstitial_enabled: true, risk_interstitial_threshold: 50, risk_block_threshold: 85,
       qr_show_direct: true, qr_allow_user_customize: false, qr_default_template: 'classic', qr_default_text: '', qr_logo_enabled: false, qr_logo_url: '',
@@ -603,7 +603,7 @@ createApp({
 
         <div class="section">{{L('📌 版本信息','📌 Version info')}}</div>
         <div class="frow">
-          <div class="fi" style="flex:2"><label>{{L('当前运行版本','Current version')}}</label><input v-model="s.version" placeholder="BETA2.0-ALPHA"></div>
+          <div class="fi" style="flex:2"><label>{{L('当前运行版本','Current version')}}</label><input v-model="s.version" placeholder="1.5"></div>
           <div class="fi"><label>{{L('说明','Note')}}</label><div style="padding-top:8px;color:var(--t3);font-size:12px">{{L('保存后即时生效，用户页将同步显示','Takes effect immediately and appears on the public page')}}</div></div>
         </div>
         <div class="section">{{L('🌐 网页图标','🌐 Favicon')}}</div>

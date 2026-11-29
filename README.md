@@ -1,7 +1,9 @@
-# Shortlink - 高安全短链服务
+# Shortlink 1.5 - 高安全短链服务
 🔗 一个基于 Go 的短链系统，提供公开短链创建、动态管理后台、API Key 接入、通知告警、举报处理和多层安全防护。
 
 📖 **[API 文档与调用指南](./API.md)**：工作原理、鉴权、参数与响应、批量创建、自助管理、后台 API，以及 curl / Python / JavaScript 示例。
+
+当前发行版本：**1.5** · [版本记录](./CHANGELOG.md#v1-5) · [安装 / 升级 / 卸载说明](./docs/OPERATIONS.md)
 
 ## 特性
 
@@ -67,9 +69,28 @@ git pull origin main
 
 - Docker >= 20.10
 - Docker Compose v2 或 `docker compose` 插件
+- Python 3.9+、Git、Bash（部署及管理脚本需要）
 - Go 1.26（仅本地开发需要；Docker 构建会使用 Go 1.26.5）
 - 建议内存 >= 1GB
 - 生产环境建议准备域名和 HTTPS 反代
+
+### 统一管理入口（1.5 新增）
+
+```bash
+bash manage.sh
+```
+
+菜单选择 **1 安装 / 2 检查并升级 / 3 完整卸载**，自动执行对应脚本。也可直接运行：
+
+| 操作 | 命令 | 说明 |
+| --- | --- | --- |
+| 安装 | `bash manage.sh install` | 调用现有安装向导 `deploy.sh` |
+| 升级 | `bash update.sh` | 同时检查本体代码、所有配置的服务/基础镜像，有变化才应用 |
+| 仅检查 | `bash update.sh --check` | fetch/pull 到本地缓存，不切换代码或重启 |
+| 卸载 | `bash uninstall.sh` | 确认后删除项目容器、卷、网络、可清理镜像、配置、备份及安装目录 |
+| 查看版本 | `bash manage.sh version` | 当前为 `1.5` |
+
+升级会备份配置与 MySQL，并保留密钥和数据卷；镜像检查在仓库配置的 tag 内比较内容变化，不自动跨主版本。卸载会永久删除短链数据和源码目录，运行时要求输入项目确认文字；其他项目和共用 Docker 资源保留。完整流程、清理边界、保留源码参数及失败恢复见 **[操作文档](./docs/OPERATIONS.md)**。
 
 ### 一键部署（推荐）
 
@@ -179,8 +200,11 @@ docker compose up --build -d
 ### 常用命令
 
 ```bash
-# 安全升级：拉取 origin/main 最新版本，复用现有密钥、配置和数据卷
-bash deploy.sh upgrade
+# 检查本体与全部镜像后按需升级；兼容 bash deploy.sh upgrade
+bash update.sh
+
+# 统一安装 / 升级 / 卸载菜单
+bash manage.sh
 
 # 查看日志
 docker compose logs -f app
@@ -458,6 +482,14 @@ shortlink/
 ├── data/default-words.txt      # 默认敏感词
 ├── configs/config.yaml         # 本地配置（含敏感值时不要公开）
 ├── API.md                      # API 文档
+├── VERSION                     # 发行版本 1.5
+├── CHANGELOG.md                # 版本记录
+├── docs/OPERATIONS.md           # 安装 / 升级 / 卸载与恢复说明
+├── update.sh                   # 代码和镜像更新检查、备份升级
+├── uninstall.sh                # 项目完整卸载
+├── manage.sh                   # 统一管理菜单
+├── scripts/lifecycle.py        # 生命周期实现
+├── tests/test_lifecycle.py      # 隔离环境回归测试
 ├── Dockerfile                  # Go 1.26.5 / Alpine 3.24 多阶段构建，镜像内只复制 configs/docker.yaml
 ├── docker-compose.yml          # 容器名：shortlink-app、shortlink-mysql、shortlink-redis
 └── deploy.sh                   # 一键部署脚本
@@ -498,8 +530,8 @@ make tidy
 # Docker 开发启动（容器名：shortlink-app、shortlink-mysql、shortlink-redis）
 make dev
 
-# 运行测试
-go test ./...
+# 运行后端与脚本测试
+make test
 ```
 
 ---

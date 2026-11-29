@@ -1,4 +1,4 @@
-.PHONY: build run tidy dev docker clean
+.PHONY: build run tidy test test-lifecycle dev docker clean manage update uninstall version
 
 APP_NAME=shortlink
 BUILD_DIR=./build
@@ -19,3 +19,22 @@ dev:
 
 clean:
 	rm -rf $(BUILD_DIR)
+
+test:
+	go test ./...
+	$(MAKE) test-lifecycle
+
+test-lifecycle:
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_lifecycle.py' -v
+
+manage:
+	bash manage.sh
+
+update:
+	bash update.sh
+
+uninstall:
+	bash uninstall.sh
+
+version:
+	@cat VERSION

@@ -1,5 +1,7 @@
 # Shortlink API 文档与调用指南
 
+当前发行版本 **1.5**；安装、升级、卸载见 [操作文档](./docs/OPERATIONS.md)。
+
 本文说明工作原理、鉴权、参数、响应与调用流程。接口以 [路由注册](./cmd/server/main.go) 和当前已提交代码为准；后台配置会影响验证码、有效期、二维码和域名策略。
 
 ## 目录
@@ -211,7 +213,8 @@ curl --fail-with-body -sS "$BASE_URL/api/config"
 
 | 字段 | 类型 | 含义 |
 | --- | --- | --- |
-| `version` | string | 显示版本 |
+| `version` | string | 显示版本，可由管理员自定义 |
+| `release_version` | string | 软件发行版本，当前 `1.5`，不受显示设置覆盖 |
 | `require_privacy` / `allow_custom` | bool | 是否要求隐私同意、允许自定义短码 |
 | `captcha_enabled` / `captcha_provider` | bool / string | 验证码启用状态及提供方 |
 | `captcha_mode` | string | 模式配置，通常 `adaptive` |
@@ -571,7 +574,7 @@ curl --fail-with-body -sS -b "$ADMIN_COOKIE_JAR" \
 | GET | `/login-state` | 返回 `totp_required` |
 | POST | `/login` | `username`、`password`、可选 `totp`、验证码 |
 | POST | `/logout` | 清除 Session |
-| GET | `/version` | 返回 `version` |
+| GET | `/version` | 返回 `version`（显示）和 `release_version`（发行版本） |
 | GET | `/totp` | 已登录后读取 `uri`、`account`、`issuer`、`verified` |
 | POST | `/totp/verify` | `{"code":"123456"}`，启用 TOTP |
 | GET | `/dashboard` | `total_links`、`total_clicks`、`pending_reports`、`active_bans` |

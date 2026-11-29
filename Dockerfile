@@ -21,6 +21,15 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 # ca-certificates for outbound HTTPS to notification webhooks / CDNs.
 FROM alpine:3.24
 
+ARG APP_VERSION=1.5
+ARG VCS_REF=unknown
+ARG SHORTLINK_PROJECT=shortlink
+LABEL org.opencontainers.image.title="Shortlink" \
+      org.opencontainers.image.version="${APP_VERSION}" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.source="https://github.com/aichenshidelibing/shortlink" \
+      io.shortlink.project="${SHORTLINK_PROJECT}"
+
 RUN apk --no-cache add ca-certificates tzdata wget && \
     addgroup -S shortlink && adduser -S -G shortlink shortlink
 

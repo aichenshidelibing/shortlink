@@ -15,3 +15,13 @@ configs/config.yaml
 .idea/
 *.swp
 *.tmp
+
+# Lifecycle state, private upgrade backups and local build output
+.shortlink-state.json
+.shortlink-state.tmp
+.shortlink-operation.lock
+.shortlink-backups/
+.shortlink-upgrade-backup-*/
+build/
+__pycache__/
+*.pyc

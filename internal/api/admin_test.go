@@ -52,3 +52,20 @@ func TestSettingsWithRuntimeDefaultsIncludesNotificationConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsMigrateLegacyDisplayVersion(t *testing.T) {
+	h := &AdminHandler{}
+	for _, test := range []struct{ input, want string }{
+		{`{}`, "1.5"},
+		{`{"version":"BETA2.0-ALPHA"}`, "1.5"},
+		{`{"version":"custom-display"}`, "custom-display"},
+	} {
+		var got map[string]any
+		if err := json.Unmarshal([]byte(h.settingsWithRuntimeDefaults(test.input)), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got["version"] != test.want {
+			t.Fatalf("version for %s: got %v want %s", test.input, got["version"], test.want)
+		}
+	}
+}

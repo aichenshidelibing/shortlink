@@ -10,11 +10,6 @@ CONFIG_FILE="${SHORTLINK_CONFIG_FILE:-configs/config.yaml}"
 SKIP_IMAGE_PULLS="${SHORTLINK_SKIP_IMAGE_PULLS:-false}"
 SKIP_DOCKER_MIRROR="${SHORTLINK_SKIP_DOCKER_MIRROR:-false}"
 
-echo -e "${BLUE}========================================${NC}"
-echo -e "${BLUE}   Shortlink 一键部署脚本${NC}"
-echo -e "${BLUE}========================================${NC}"
-echo ""
-
 # ── Registry mirrors ──
 DOCKER_MIRRORS=(
     "https://docker.m.daocloud.io"
@@ -33,10 +28,6 @@ validate_port() {
 detect_compose() {
     if docker compose version >/dev/null 2>&1; then
         COMPOSE_CMD="docker compose"
-        return 0
-    fi
-    if command -v docker-compose >/dev/null 2>&1 && docker-compose version >/dev/null 2>&1; then
-        COMPOSE_CMD="docker-compose"
         return 0
     fi
     echo -e "${RED}Docker Compose 未安装或不可用，请安装 Compose v2 插件后重试${NC}"
@@ -117,7 +108,7 @@ pull_retry() {
 pull_images() {
     echo -e "${YELLOW}>>> 预拉取基础镜像...${NC}"
     local ok=true
-    for img in "golang:1.26.5-alpine3.24" "mysql:8.4" "redis:8.8.0-alpine"; do
+    for img in "golang:1.26.5-alpine3.24" "alpine:3.24" "mysql:8.4" "redis:8.8.0-alpine"; do
         pull_retry "$img" || ok=false
     done
     $ok || echo -e "${YELLOW}部分镜像拉取失败，构建时会自动重试${NC}"
@@ -294,7 +285,7 @@ load_existing_env() {
         val=${line#*=}
         key=$(sanitize "$key")
         case "$key" in
-            ADMIN_USERNAME|ADMIN_PASSWORD|ENCRYPTION_KEY|ADMIN_SESSION_SECRET|SERVER_PORT|SERVER_MODE|HTTP_BIND|HTTP_PORT|DB_USER|DB_PASSWORD|DB_NAME|DB_ROOT_PASSWORD|REDIS_PASSWORD|HASHIDS_SALT|SNOWFLAKE_WORKER_ID|SNOWFLAKE_DATACENTER_ID|CAPTCHA_ENABLED|CAPTCHA_PROVIDER|CAPTCHA_MODE|CAPTCHA_NORMAL_PROVIDER|CAPTCHA_ESCALATION_PROVIDER|CAPTCHA_FAILURE_THRESHOLD|CAPTCHA_RISK_WINDOW_SECONDS|CAP_SITE_KEY|CAP_SECRET_KEY|CAP_VERIFY_URL|CAP_API_ENDPOINT|CAP_ADMIN_KEY|CAP_HTTP_BIND|CAP_HTTP_PORT|CAP_INTERNAL_URL|FEISHU_ENABLED|FEISHU_WEBHOOK|FEISHU_SECRET|TELEGRAM_ENABLED|TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID|DINGTALK_ENABLED|DINGTALK_WEBHOOK|DINGTALK_SECRET|WECOM_ENABLED|WECOM_WEBHOOK|BARK_ENABLED|BARK_KEY|BARK_ENDPOINT|DISCORD_ENABLED|DISCORD_WEBHOOK|EMAIL_ENABLED|EMAIL_HOST|EMAIL_PORT|EMAIL_USER|EMAIL_PASS|EMAIL_FROM|EMAIL_TO|WEBHOOK_ENABLED|WEBHOOK_URL|WEBHOOK_SECRET)
+            COMPOSE_PROJECT_NAME|CONTAINER_PREFIX|ADMIN_USERNAME|ADMIN_PASSWORD|ENCRYPTION_KEY|ADMIN_SESSION_SECRET|SERVER_PORT|SERVER_MODE|HTTP_BIND|HTTP_PORT|DB_USER|DB_PASSWORD|DB_NAME|DB_ROOT_PASSWORD|REDIS_PASSWORD|HASHIDS_SALT|SNOWFLAKE_WORKER_ID|SNOWFLAKE_DATACENTER_ID|CAPTCHA_ENABLED|CAPTCHA_PROVIDER|CAPTCHA_MODE|CAPTCHA_NORMAL_PROVIDER|CAPTCHA_ESCALATION_PROVIDER|CAPTCHA_FAILURE_THRESHOLD|CAPTCHA_RISK_WINDOW_SECONDS|CAP_SITE_KEY|CAP_SECRET_KEY|CAP_VERIFY_URL|CAP_API_ENDPOINT|CAP_ADMIN_KEY|CAP_HTTP_BIND|CAP_HTTP_PORT|CAP_INTERNAL_URL|FEISHU_ENABLED|FEISHU_WEBHOOK|FEISHU_SECRET|TELEGRAM_ENABLED|TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID|DINGTALK_ENABLED|DINGTALK_WEBHOOK|DINGTALK_SECRET|WECOM_ENABLED|WECOM_WEBHOOK|BARK_ENABLED|BARK_KEY|BARK_ENDPOINT|DISCORD_ENABLED|DISCORD_WEBHOOK|EMAIL_ENABLED|EMAIL_HOST|EMAIL_PORT|EMAIL_USER|EMAIL_PASS|EMAIL_FROM|EMAIL_TO|WEBHOOK_ENABLED|WEBHOOK_URL|WEBHOOK_SECRET)
                 ;;
             *) continue ;;
         esac
@@ -535,6 +526,11 @@ configure_notifications() {
 }
 
 main() {
+    for cmd in python3 git curl openssl; do
+        command -v "$cmd" >/dev/null 2>&1 || { echo "缺少依赖: $cmd" >&2; return 1; }
+    done
+    python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' || { echo "需要 Python 3.9+" >&2; return 1; }
+    echo "Shortlink $(cat "$SCRIPT_DIR/VERSION") 安装向导"
     ensure_docker
     echo -e "${GREEN}Docker: $(docker --version)${NC}"
     echo ""
@@ -559,6 +555,7 @@ main() {
         echo -e "${BLUE}   检测到既有 ${ENV_FILE} — 安全解析并复用其中的密钥/密码（如需重置请先 ${COMPOSE_CMD} down -v）${NC}"
         load_existing_env "$ENV_FILE"
     fi
+    require_db_passwords_for_existing_volume
     ENCRYPTION_KEY="${ENCRYPTION_KEY:-$(genkey)}"
     SESSION_SECRET="${ADMIN_SESSION_SECRET:-$(genkey)}"
     HASHIDS_SALT="${HASHIDS_SALT:-$(genkey)}"
@@ -601,6 +598,8 @@ main() {
     echo -e "${YELLOW}>>> 写入 ${ENV_FILE} ...${NC}"
     {
         echo "# Shortlink — $(date '+%Y-%m-%d %H:%M:%S')"
+        write_env_var COMPOSE_PROJECT_NAME "$(compose_project_name)"
+        write_env_var CONTAINER_PREFIX "${CONTAINER_PREFIX:-shortlink}"
         write_env_var ADMIN_USERNAME admin
         write_env_var ADMIN_PASSWORD "$ADMIN_PASSWORD"
         write_env_var ENCRYPTION_KEY "$ENCRYPTION_KEY"
@@ -700,8 +699,11 @@ ENDCFG
 
     echo ""
     echo -e "${YELLOW}>>> 构建并启动...${NC}"
-    compose down --remove-orphans 2>/dev/null || true
-    compose up --build -d
+    compose build --pull \
+        --build-arg "APP_VERSION=$(cat "$SCRIPT_DIR/VERSION")" \
+        --build-arg "VCS_REF=$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
+        --build-arg "SHORTLINK_PROJECT=$(compose_project_name)"
+    compose up -d --no-build --remove-orphans
     wait_for_app_ready
 
     if ! cap_key_ready; then
@@ -758,6 +760,7 @@ PY
         SHORTLINK_ENV_FILE="$ENV_FILE" SHORTLINK_CONFIG_FILE="$CONFIG_FILE" compose up -d app
     fi
 
+    python3 "$SCRIPT_DIR/scripts/lifecycle.py" record
     ADMIN_SUFFIX="$(get_current_admin_suffix || true)"
     echo ""
     echo -e "${GREEN}========================================${NC}"
@@ -781,71 +784,37 @@ PY
     echo -e "${YELLOW}TOTP 绑定:${NC}"
     echo -e "  ${BLUE}登录后台后，在设置/TOTP 页面查看并绑定验证器${NC}"
     echo ""
+    echo -e "  管理: bash manage.sh"
+    echo -e "  升级: bash update.sh"
+    echo -e "  卸载: bash uninstall.sh"
     echo -e "  停止: docker compose down"
     echo -e "  日志: docker compose logs -f app"
 }
-upgrade_usage() {
-    echo "用法: bash deploy.sh upgrade"
-    echo "升级模式会拉取 origin/main，复用现有 .env、配置和 Docker 数据卷，不会重新生成密钥。"
-}
-
-run_upgrade() {
-    local branch="${SHORTLINK_UPGRADE_BRANCH:-main}" old_sha new_sha backup_dir
-    if ! command -v git >/dev/null 2>&1 || ! git rev-parse --show-toplevel >/dev/null 2>&1; then
-        echo -e "${RED}升级失败：当前目录不是 Git 仓库${NC}" >&2
-        return 1
-    fi
-    if [ "$(git branch --show-current)" != "$branch" ]; then
-        echo -e "${RED}升级失败：请切换到 ${branch} 分支后重试${NC}" >&2
-        return 1
-    fi
-    if [ -n "$(git status --porcelain --untracked-files=all)" ]; then
-        echo -e "${RED}升级失败：工作区存在未提交或未跟踪文件，已停止以避免覆盖本地修改${NC}" >&2
-        return 1
-    fi
-    [ -f "$ENV_FILE" ] || { echo -e "${RED}升级失败：缺少 ${ENV_FILE}，不会进入安装交互流程${NC}" >&2; return 1; }
-
-    ensure_docker
-    load_existing_env "$ENV_FILE"
-    for key in ADMIN_PASSWORD ENCRYPTION_KEY DB_PASSWORD DB_ROOT_PASSWORD REDIS_PASSWORD CAP_ADMIN_KEY; do
-        if [ -z "${!key:-}" ]; then
-            echo -e "${RED}升级失败：${ENV_FILE} 缺少 ${key}${NC}" >&2
-            return 1
-        fi
-    done
-    old_sha=$(git rev-parse HEAD)
-    backup_dir="${SHORTLINK_UPGRADE_BACKUP_DIR:-$SCRIPT_DIR/.shortlink-upgrade-backup-$(date +%Y%m%d-%H%M%S)}"
-    (umask 077; mkdir -p "$backup_dir"; cp "$ENV_FILE" "$backup_dir/env"; [ -f "$CONFIG_FILE" ] && cp "$CONFIG_FILE" "$backup_dir/config.yaml" || true; printf '%s\n' "$old_sha" > "$backup_dir/old-sha")
-
-    echo -e "${YELLOW}>>> 拉取 origin/${branch} 最新版本...${NC}"
-    git fetch --prune origin "$branch" || { echo -e "${RED}拉取失败，未启动新版本${NC}" >&2; return 1; }
-    git merge --ff-only "origin/${branch}" || { echo -e "${RED}升级失败：远程不是快进版本，请人工处理${NC}" >&2; return 1; }
-    new_sha=$(git rev-parse HEAD)
-    [ "$old_sha" != "$new_sha" ] && echo -e "${GREEN}✓ 已更新 ${old_sha:0:12} -> ${new_sha:0:12}${NC}" || echo -e "${GREEN}✓ 已是最新版本 ${new_sha:0:12}${NC}"
-
-    compose config --quiet || { echo -e "${RED}Compose 配置校验失败，未启动新版本${NC}" >&2; return 1; }
-    echo -e "${YELLOW}>>> 保留数据卷并更新服务（不执行 down）...${NC}"
-    compose up --build -d --remove-orphans || {
-        echo -e "${RED}升级启动失败。数据卷未删除；旧版本 SHA: ${old_sha}${NC}" >&2
-        echo "备份目录: ${backup_dir}" >&2
-        echo "可执行 git checkout ${old_sha} 后运行 docker compose up -d 恢复（先确认数据库兼容性）。" >&2
-        return 1
-    }
-    PORT="${HTTP_PORT:-${SERVER_PORT:-8080}}"
-    wait_for_app_ready
-    echo -e "${GREEN}升级完成，配置与数据卷已保留${NC}"
-    echo "备份目录: ${backup_dir}"
-}
-
 case "${1:-}" in
-    upgrade|--upgrade)
-        run_upgrade
+    upgrade|--upgrade|update)
+        shift
+        exec bash "$SCRIPT_DIR/update.sh" "$@"
         ;;
-    "")
-        main "$@"
+    uninstall)
+        shift
+        exec bash "$SCRIPT_DIR/uninstall.sh" "$@"
+        ;;
+    ""|install)
+        if [ "$#" -gt 0 ]; then shift; fi
+        if [ "$#" -ne 0 ]; then echo "安装模式不接受额外参数" >&2; exit 2; fi
+        export PYTHONDONTWRITEBYTECODE=1
+        exec python3 "$SCRIPT_DIR/scripts/lifecycle.py" install
+        ;;
+    --install-internal)
+        main
+        ;;
+    --help|-h)
+        echo "Shortlink $(cat "$SCRIPT_DIR/VERSION")"
+        echo "用法: bash deploy.sh [install|upgrade|uninstall]"
+        echo "统一管理入口: bash manage.sh"
         ;;
     *)
-        upgrade_usage >&2
+        echo "用法: bash deploy.sh [install|upgrade|uninstall]" >&2
         exit 2
         ;;
 esac

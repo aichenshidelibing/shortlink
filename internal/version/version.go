@@ -8,7 +8,7 @@ package version
 import "sync/atomic"
 
 // Default is the build-time default. Overridable at runtime via Set().
-const Default = "BETA2.0-ALPHA"
+const Default = "1.5"
 
 var current atomic.Value // string
 
@@ -24,9 +24,10 @@ func Get() string {
 	return Default
 }
 
-// Set updates the runtime version string. Empty input resets to Default.
+// Set updates the display version. Empty input and the legacy default reset
+// to Default so existing deployments display the current release after upgrade.
 func Set(v string) {
-	if v == "" {
+	if v == "" || v == "BETA2.0-ALPHA" {
 		current.Store(Default)
 		return
 	}

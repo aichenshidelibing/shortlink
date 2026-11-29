@@ -451,6 +451,9 @@ func (h *AdminHandler) settingsWithRuntimeDefaults(settingsJSON string) string {
 	if raw == nil {
 		raw = make(map[string]interface{})
 	}
+	if display, _ := raw["version"].(string); display == "" || display == "BETA2.0-ALPHA" {
+		raw["version"] = version.Default
+	}
 	if h != nil {
 		setDefault := func(key string, value interface{}) {
 			if _, ok := raw[key]; !ok {
@@ -989,7 +992,7 @@ func formatDuration(d time.Duration) string {
 // authentication — the value is intentionally displayed on the admin UI
 // side-bar (and public pages if desired).
 func (h *AdminHandler) GetVersion(c *gin.Context) {
-	JSON(c, http.StatusOK, gin.H{"version": version.Get()})
+	JSON(c, http.StatusOK, gin.H{"version": version.Get(), "release_version": version.Default})
 }
 
 // ── Helpers ──

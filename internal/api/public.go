@@ -667,6 +667,7 @@ func (h *PublicHandler) GetConfig(c *gin.Context) {
 		"require_privacy":             h.cfg.Features.RequirePrivacyAgree,
 		"allow_custom":                h.cfg.Features.AllowCustomCode,
 		"version":                     version.Get(),
+		"release_version":             version.Default,
 		"favicon_url":                 faviconURL,
 		"public_messages":             messages,
 		"ttl_default_seconds":         ttlDefault,
