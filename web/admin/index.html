@@ -52,25 +52,31 @@ function applyTheme(mode){const m=mode==='system'?(matchMedia('(prefers-color-sc
 function applyLang(lang){localStorage.setItem('sl_admin_lang',lang);document.documentElement.lang=lang==='en'?'en':'zh-CN'}
 function setFavicon(url){if(!url)return;let l=document.querySelector('link[rel="icon"]');if(!l){l=document.createElement('link');l.rel='icon';document.head.appendChild(l)}l.href=url}
 
-let adminCFKey='', adminCFRendered=false, adminCaptchaCfg={enabled:false,normalProvider:'cap',capEndpoint:''}, adminCapToken='',adminTurnstileLoading=false;
 window.CAP_CUSTOM_WASM_URL='/cap/assets/cap_wasm_bg.wasm';window.CAP_DISABLE_WIDGET_REF=true;
-function onAdminTurnstileReady(){renderAdminTurnstile()}
-function ensureAdminTurnstileScript(){if(!adminCFKey||document.getElementById('admin-turnstile-script')||adminTurnstileLoading)return;adminTurnstileLoading=true;const s=document.createElement('script');s.id='admin-turnstile-script';s.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=onAdminTurnstileReady';s.async=true;s.defer=true;s.onload=()=>{adminTurnstileLoading=false;renderAdminTurnstile()};s.onerror=()=>{adminTurnstileLoading=false};document.head.appendChild(s)}
-function renderAdminTurnstile(){if(!adminCFKey||!window.turnstile||adminCFRendered)return;try{turnstile.render('#admin-cf-widget',{sitekey:adminCFKey});adminCFRendered=true}catch(e){}}
-function ensureAdminCapScript(){if(document.getElementById('admin-cap-widget-script'))return;const s=document.createElement('script');s.id='admin-cap-widget-script';s.type='module';s.src='/cap/assets/widget.js';s.onerror=()=>{s.src='https://cdn.jsdelivr.net/npm/@cap.js/widget'};document.head.appendChild(s)}
+function ensureAdminCapScript(onError) {
+  if (document.getElementById('admin-cap-widget-script')) return;
+  const load = (src, fallback) => {
+    const script = document.createElement('script');
+    script.id = 'admin-cap-widget-script'; script.type = 'module'; script.src = src;
+    script.onerror = () => {
+      script.onerror = null;
+      script.remove();
+      if (!fallback) load('https://cdn.jsdelivr.net/npm/@cap.js/widget', true);
+      else if (onError) onError();
+    };
+    document.head.appendChild(script);
+  };
+  load('/cap/assets/widget.js', false);
+}
 function adminCapI18n(){const en=(localStorage.getItem('sl_admin_lang')||'zh')==='en';return{initial:en?'Verify you are human':'确认你是真人',verifying:en?'Verifying...':'正在验证...',solved:en?'Verified':'已验证',error:en?'Verification failed':'验证失败',troubleshooting:en?'Having trouble?':'遇到问题？',wasm:en?'Verification unavailable':'验证暂不可用',verifyAria:en?'Verify you are human':'确认你是真人',verifyingAria:en?'Verification in progress':'正在验证',verifiedAria:en?'Verified':'已验证',required:en?'Required':'必填',errorAria:en?'Verification error':'验证错误'}}
 function applyAdminCapI18n(w){if(!w)return;const i=adminCapI18n();w.setAttribute('data-cap-i18n-initial-state',i.initial);w.setAttribute('data-cap-i18n-verifying-label',i.verifying);w.setAttribute('data-cap-i18n-solved-label',i.solved);w.setAttribute('data-cap-i18n-error-label',i.error);w.setAttribute('data-cap-i18n-troubleshooting-label',i.troubleshooting);w.setAttribute('data-cap-i18n-wasm-disabled',i.wasm);w.setAttribute('data-cap-i18n-verify-aria-label',i.verifyAria);w.setAttribute('data-cap-i18n-verifying-aria-label',i.verifyingAria);w.setAttribute('data-cap-i18n-verified-aria-label',i.verifiedAria);w.setAttribute('data-cap-i18n-required-label',i.required);w.setAttribute('data-cap-i18n-error-aria-label',i.errorAria)}
-function renderAdminCap(){if(!adminCaptchaCfg.enabled||!adminCaptchaCfg.capEndpoint)return;ensureAdminCapScript();const w=document.getElementById('admin-cap-widget');if(!w)return;applyAdminCapI18n(w);w.setAttribute('data-cap-api-endpoint',adminCaptchaCfg.capEndpoint);w.setAttribute('data-cap-worker-count','1');if(w.dataset.capBound==='1')return;w.dataset.capBound='1';w.addEventListener('solve',e=>{adminCapToken=e.detail?.token||e.detail||getAdminCapToken()})}
-function getAdminCapToken(){return adminCapToken||document.querySelector('#admin-cap-widget input[name="cap-token"]')?.value||document.querySelector('[name="cap-token"]')?.value||''}
-function resetAdminCaptchaState(){adminCapToken='';adminCFRendered=false;try{if(window.turnstile)turnstile.reset('#admin-cf-widget')}catch(e){}}
-function requireAdminCaptcha(provider){adminCaptchaRequired.value=true;adminCaptchaProvider.value=provider||'cap';adminCaptchaEscalated.value=adminCaptchaProvider.value==='turnstile';nextTick(()=>{if(adminCaptchaProvider.value==='turnstile'){ensureAdminTurnstileScript();renderAdminTurnstile()}else{renderAdminCap()}})}
-function handleAdminCaptchaError(err){const raw=err&&err.data?err.data:err;const cap=raw&&raw.captcha;if(!cap&&!['captcha_required','captcha_escalation_required'].includes(raw&&raw.error))return false;resetAdminCaptchaState();requireAdminCaptcha((cap&&cap.provider)||(raw.error==='captcha_escalation_required'?'turnstile':'cap'));return true}
 
 
 createApp({
   setup() {
     const isLogin = ref(false), cp = ref('dashboard'), loading = ref(false);
     const lu = ref(''), lp = ref(''), lt = ref(''), le = ref(''), loginTotpRequired = ref(false), adminCaptchaRequired = ref(false), adminCaptchaProvider = ref('cap'), adminCaptchaEscalated = ref(false);
+    const adminCaptchaEpoch = ref(0), adminCaptchaReady = ref(false), adminCapEndpoint = ref('');
     const dash = reactive({ tl: 0, tc: 0, pr: 0, ab: 0 });
     const st = reactive({ db: '...', redis: '...', uptime: '', goroutines: 0, mem_alloc: 0, mem_heap: 0, mem_sys: 0, mem_stack: 0, num_gc: 0, last_gc_seconds: -1, go_version: '', version: '', suffix: '', cpu_count: 0, container_mem: 0, container_limit: 0, container_pct: 0, container_limit_known: false, host_total: 0, host_used: 0, host_avail: 0, host_pct: 0, load1: '-', load5: '-', load15: '-', disk_total: 0, disk_used: 0, disk_free: 0, disk_pct: 0 });
     const links = ref([]), keys = ref([]), bans = ref([]), reports = ref([]), auditLogs = ref([]), domains = ref([]);
@@ -107,26 +113,157 @@ createApp({
 	    const setThemeMode = (m) => { themeMode.value=m; applyTheme(m); };
 	    const tt = (k) => (LABELS[lang.value] && LABELS[lang.value][k]) || LABELS.zh[k] || k;
     const L = (zh, en) => (lang.value === 'en' ? en : zh);
+    let adminCFKey = '', adminCFWidgetId = null, adminCapToken = '', adminCFToken = '', adminTurnstileLoading = false;
+    let adminCaptchaCfg = { enabled: false, normalProvider: 'cap', capEndpoint: '' }, loginStatePromise = null;
+    const captchaPrompt = () => L('请完成当前安全验证后重试','Complete the security check and try again');
+    const captchaConfigured = provider => provider === 'turnstile' ? !!adminCFKey : !!adminCaptchaCfg.capEndpoint;
+    function configureAdminCaptcha(config) {
+      adminCFKey = config.cf_site_key || '';
+      adminCaptchaCfg = { enabled: !!config.captcha_enabled, normalProvider: config.captcha_normal_provider || config.captcha_provider || 'cap', capEndpoint: config.cap_api_endpoint || '' };
+      adminCapEndpoint.value = adminCaptchaCfg.capEndpoint;
+      if (adminCaptchaCfg.normalProvider === 'turnstile' && (!config.cf_enabled || !adminCFKey)) adminCaptchaCfg.normalProvider = 'cap';
+    }
+    const captchaCurrent = (provider, element, epoch) => !isLogin.value && adminCaptchaRequired.value && adminCaptchaProvider.value === provider && adminCaptchaEpoch.value === epoch && document.getElementById(element.id) === element;
+    function resetAdminCaptchaState() {
+      adminCapToken = ''; adminCFToken = '';
+      adminCaptchaEpoch.value++;
+      if (adminCFWidgetId !== null && window.turnstile) { try { window.turnstile.remove(adminCFWidgetId); } catch(e){} }
+      adminCFWidgetId = null;
+    }
+    function refreshAdminCaptcha(message) {
+      resetAdminCaptchaState();
+      if (message) le.value = message;
+      nextTick(renderAdminCaptcha);
+    }
+    function renderAdminCap() {
+      const widget = document.getElementById('admin-cap-widget');
+      if (!widget || !adminCaptchaCfg.capEndpoint || isLogin.value || adminCaptchaProvider.value !== 'cap') return;
+      applyAdminCapI18n(widget);
+      widget.setAttribute('data-cap-api-endpoint', adminCaptchaCfg.capEndpoint);
+      widget.setAttribute('data-cap-worker-count', '1');
+      ensureAdminCapScript(() => {
+        if (!isLogin.value && adminCaptchaRequired.value && adminCaptchaReady.value && adminCaptchaProvider.value === 'cap') le.value = L('安全验证加载失败，请点击登录重新加载','Security check failed to load; click Login to reload');
+      });
+      if (widget.dataset.capBound === '1') return;
+      widget.dataset.capBound = '1';
+      const epoch = adminCaptchaEpoch.value;
+      widget.addEventListener('solve', event => {
+        if (!captchaCurrent('cap', widget, epoch)) return;
+        const token = typeof event.detail === 'string' ? event.detail : event.detail?.token;
+        adminCapToken = typeof token === 'string' ? token : '';
+        if (adminCapToken) le.value = '';
+      });
+      widget.addEventListener('reset', () => {
+        if (!captchaCurrent('cap', widget, epoch)) return;
+        adminCapToken = '';
+      });
+      widget.addEventListener('error', () => {
+        if (captchaCurrent('cap', widget, epoch)) refreshAdminCaptcha(L('安全验证失败，请重新验证','Security check failed; please try again'));
+      });
+    }
+    function renderAdminTurnstile() {
+      const widget = document.getElementById('admin-cf-widget');
+      if (!widget || !adminCFKey || !window.turnstile || adminCFWidgetId !== null || isLogin.value || adminCaptchaProvider.value !== 'turnstile') return;
+      const epoch = adminCaptchaEpoch.value;
+      const current = () => captchaCurrent('turnstile', widget, epoch);
+      try {
+        adminCFWidgetId = window.turnstile.render(widget, {
+          sitekey: adminCFKey,
+          callback: token => { if (current()) { adminCFToken = typeof token === 'string' ? token : ''; if (adminCFToken) le.value = ''; } },
+          'expired-callback': () => { if (current()) refreshAdminCaptcha(L('安全验证已过期，请重新验证','Security check expired; please verify again')); },
+          'timeout-callback': () => { if (current()) refreshAdminCaptcha(captchaPrompt()); },
+          'error-callback': () => { if (current()) { adminCFToken = ''; le.value = L('安全验证失败，请重试或刷新页面','Security check failed; retry or reload the page'); } },
+        });
+      } catch(e) { le.value = L('无法加载安全验证，请刷新页面重试','Unable to load the security check; reload the page'); }
+    }
+    window.onAdminTurnstileReady = renderAdminTurnstile;
+    function ensureAdminTurnstileScript() {
+      if (!adminCFKey || window.turnstile || document.getElementById('admin-turnstile-script') || adminTurnstileLoading) return;
+      adminTurnstileLoading = true;
+      const script = document.createElement('script');
+      script.id = 'admin-turnstile-script';
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=onAdminTurnstileReady';
+      script.async = true; script.defer = true;
+      script.onload = () => { adminTurnstileLoading = false; renderAdminTurnstile(); };
+      script.onerror = () => { adminTurnstileLoading = false; script.remove(); le.value = L('安全验证加载失败，请重试','Security check failed to load; please retry'); };
+      document.head.appendChild(script);
+    }
+    function renderAdminCaptcha() {
+      if (isLogin.value || !adminCaptchaRequired.value || !adminCaptchaReady.value) return;
+      if (adminCaptchaProvider.value === 'turnstile') { ensureAdminTurnstileScript(); renderAdminTurnstile(); }
+      else renderAdminCap();
+    }
+    async function requireAdminCaptcha(provider) {
+      resetAdminCaptchaState();
+      adminCaptchaRequired.value = true;
+      adminCaptchaProvider.value = provider === 'turnstile' ? 'turnstile' : 'cap';
+      adminCaptchaEscalated.value = adminCaptchaProvider.value === 'turnstile';
+      adminCaptchaReady.value = false;
+      const epoch = adminCaptchaEpoch.value;
+      if (!captchaConfigured(adminCaptchaProvider.value)) {
+        try { configureAdminCaptcha(await api('/api/config')); } catch(e){}
+      }
+      if (epoch !== adminCaptchaEpoch.value || isLogin.value) return;
+      adminCaptchaReady.value = captchaConfigured(adminCaptchaProvider.value);
+      if (!adminCaptchaReady.value) {
+        le.value = L('安全验证配置暂不可用，请重试或联系管理员','Security check configuration is unavailable; retry or contact the administrator');
+        return;
+      }
+      await nextTick(renderAdminCaptcha);
+    }
+    async function handleAdminCaptchaError(err) {
+      const raw = err?.data || err, captcha = raw?.captcha;
+      if (!captcha && !['captcha_required','captcha_escalation_required','captcha_failed'].includes(raw?.error)) return false;
+      await requireAdminCaptcha(captcha?.provider || (raw.error === 'captcha_escalation_required' ? 'turnstile' : adminCaptchaProvider.value));
+      return true;
+    }
+    function initializeAdminLogin() {
+      if (!loginStatePromise) {
+        loginStatePromise = Promise.all([api('/api/config'), api(b('/api/login-state'))]).then(async ([config, state]) => {
+          configureAdminCaptcha(config);
+          loginTotpRequired.value = !!state.totp_required;
+          if (adminCaptchaCfg.enabled) await requireAdminCaptcha(adminCaptchaCfg.normalProvider);
+        }).catch(error => { loginStatePromise = null; throw error; });
+      }
+      return loginStatePromise;
+    }
+    onMounted(() => { initializeAdminLogin().catch(() => { le.value = L('登录安全配置加载失败，请点击登录重试','Unable to load login security settings; click Login to retry'); }); });
 	    const setLang = (l) => { lang.value=l; applyLang(l); nextTick(renderAdminCap); };
 	    if (window.matchMedia) matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>{if(themeMode.value==='system')applyTheme('system')});
-		    fetch('/api/config').then(r=>r.json()).then(j=>{const d=j.data||{}; adminCFKey=d.cf_site_key||''; if(d.captcha_enabled&&d.cap_api_endpoint){adminCaptchaCfg={enabled:true,normalProvider:d.captcha_normal_provider||d.captcha_provider||'cap',capEndpoint:d.cap_api_endpoint}; if(adminCaptchaCfg.normalProvider==='cap'){adminCaptchaRequired.value=true;adminCaptchaProvider.value='cap';nextTick(renderAdminCap)}}}).catch(()=>{});api(b('/api/login-state')).then(d=>{loginTotpRequired.value=!!d.totp_required}).catch(()=>{});
 
     const doLogin = async () => {
+      if (loading.value) return;
       le.value = '';
-      if (loginTotpRequired.value && !/^\d{6}$/.test(lt.value.trim())) { le.value = L('请输入 6 位动态验证码','Enter the 6-digit TOTP code'); return; }
       loading.value = true;
+      let submitted = false;
       try {
-        const cf=adminCaptchaProvider.value==='turnstile'?(document.querySelector('#admin-cf-widget [name="cf-turnstile-response"]')?.value||''):'';
-        const cap=adminCaptchaProvider.value==='cap'?getAdminCapToken():'';
+        await initializeAdminLogin();
+        if (loginTotpRequired.value && !/^\d{6}$/.test(lt.value.trim())) { le.value = L('请输入 6 位动态验证码','Enter the 6-digit TOTP code'); return; }
+        if (adminCaptchaRequired.value && !adminCaptchaReady.value) {
+          await requireAdminCaptcha(adminCaptchaProvider.value);
+          if (!adminCaptchaReady.value) return;
+        }
+        const cf = adminCaptchaRequired.value && adminCaptchaProvider.value === 'turnstile' ? adminCFToken : '';
+        const cap = adminCaptchaRequired.value && adminCaptchaProvider.value === 'cap' ? adminCapToken : '';
+        if (adminCaptchaRequired.value && !cf && !cap) { renderAdminCaptcha(); le.value = captchaPrompt(); return; }
+        submitted = true;
         await api(b('/api/login'), { method: 'POST', body: JSON.stringify({ username: lu.value, password: lp.value, totp: loginTotpRequired.value ? lt.value.trim() : '', cap_token: cap, cf_turnstile_response: cf }) });
-        isLogin.value = true; nav('dashboard');
+        isLogin.value = true; resetAdminCaptchaState(); nav('dashboard');
         try { const v = await api(b('/api/version')); if (v && v.version) appVersion.value = v.version; } catch(e){}
-      } catch (e) { le.value = handleAdminCaptchaError(e) ? L('请完成当前安全验证后重试','Complete the security check and try again') : (e.message==='invalid credentials'?L('用户名、密码或动态验证码错误','Wrong username, password, or TOTP code'):e.message); }
+      } catch (e) {
+        if (await handleAdminCaptchaError(e)) { if (adminCaptchaReady.value) le.value = captchaPrompt(); }
+        else {
+          if (submitted && adminCaptchaRequired.value) refreshAdminCaptcha();
+          le.value = e.message === 'invalid credentials' ? L('用户名、密码或动态验证码错误','Wrong username, password, or TOTP code') : e.message;
+        }
+      }
       finally { loading.value = false; }
     };
     const doLogout = async () => {
       try { await api(b('/api/logout'), { method: 'POST' }); } catch(e){}
       isLogin.value = false; lu.value = ''; lp.value = ''; lt.value = '';
+      resetAdminCaptchaState(); adminCaptchaRequired.value = false; adminCaptchaReady.value = false; loginStatePromise = null;
+      try { await initializeAdminLogin(); } catch(e) { le.value = L('登录安全配置加载失败，请点击登录重试','Unable to load login security settings; click Login to retry'); }
     };
 
     const ldDash = async () => {
@@ -285,7 +422,7 @@ createApp({
     const rateCreatePct = computed(() => Math.min(100, Math.round(Number(s.rate_create) || 0)));
     const rateRedirectPct = computed(() => Math.min(100, Math.round(Number(s.rate_redirect) || 0)));
 
-    return { isLogin,cp,loading,lu,lp,lt,le,loginTotpRequired,adminCaptchaRequired,adminCaptchaProvider,adminCaptchaEscalated,dash,st,links,keys,bans,reports,totpUri,s,appVersion,
+    return { isLogin,cp,loading,lu,lp,lt,le,loginTotpRequired,adminCaptchaRequired,adminCaptchaProvider,adminCaptchaEscalated,adminCaptchaEpoch,adminCaptchaReady,adminCapEndpoint,dash,st,links,keys,bans,reports,totpUri,s,appVersion,
       doLogin,doLogout,nav,ldLinks,delLink,ldKeys,openKeyModal,submitKey,revealKey,copyKey,revokeKey,delKey,ldBans,doUnban,ldReports,doHandle,doAuto,
       ldSettings,doSave,doSaveMessages,doSaveSecurityLimits,doRotate,doReload,memPercent,rateCreatePct,rateRedirectPct,themeMode,lang,setThemeMode,setLang,tt,L,totpCode,totpVerified,totpLoading,doVerifyTOTP,addPublicMessage,removePublicMessage,auditLogs,domains,addDomain,delDomain,TTL_PRESETS,ttlLabel,toggleTTLOption,ttlSummary,keyModal,keyReveal,keyPerms,fmtTime,parsePerms };
   },
@@ -299,7 +436,7 @@ createApp({
       <div class="fi"><label>{{tt('username')}}</label><input v-model="lu" type="text" placeholder="admin" autocomplete="username" @keyup.enter="doLogin"></div>
       <div class="fi"><label>{{tt('password')}}</label><input v-model="lp" type="password" placeholder="••••••••" autocomplete="current-password" @keyup.enter="doLogin"></div>
       <div class="fi" v-if="loginTotpRequired"><label>{{tt('totp')}}</label><input v-model="lt" type="text" :placeholder="L('请输入 6 位动态验证码','Enter 6-digit code')" maxlength="6" inputmode="numeric" autocomplete="one-time-code" @keyup.enter="doLogin"></div>
-      <div v-if="adminCaptchaRequired && adminCaptchaProvider==='cap'" style="display:flex;justify-content:center;margin:8px 0"><cap-widget id="admin-cap-widget"></cap-widget></div><div v-if="adminCaptchaRequired && adminCaptchaProvider==='turnstile'" style="display:flex;justify-content:center;margin:8px 0"><div id="admin-cf-widget"></div></div>
+      <div v-if="adminCaptchaRequired && adminCaptchaReady && adminCaptchaProvider==='cap'" style="display:flex;justify-content:center;margin:8px 0"><cap-widget id="admin-cap-widget" :data-cap-api-endpoint="adminCapEndpoint" data-cap-worker-count="1" :key="adminCaptchaEpoch"></cap-widget></div><div v-if="adminCaptchaRequired && adminCaptchaReady && adminCaptchaProvider==='turnstile'" style="display:flex;justify-content:center;margin:8px 0"><div id="admin-cf-widget" :key="adminCaptchaEpoch"></div></div>
       <div class="err">{{ le }}</div>
       <button class="btn" @click="doLogin" :disabled="loading">{{ loading ? tt('verifying') : tt('login') }}</button>
     </div>

@@ -12,7 +12,10 @@
 package middleware
 
 import (
+	"bufio"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 )
@@ -31,6 +34,90 @@ type AdminMux struct {
 // under internally. External requests never reach it directly — AdminMux
 // rewrites /{suffix}/... to this prefix before handing off.
 const AdminInternalPrefix = "/__admin"
+
+// adminResponseWriter maps canonical redirects from the internal Gin router
+// back to the external suffix captured for this request. Without it, Gin's
+// trailing-slash redirect sends clients to the deliberately blocked alias.
+type adminResponseWriter struct {
+	http.ResponseWriter
+	externalPrefix string
+	host           string
+}
+
+func (w *adminResponseWriter) rewriteLocation() {
+	location := w.Header().Get("Location")
+	if location == "" {
+		return
+	}
+	target, err := url.Parse(location)
+	if err != nil || target.Opaque != "" {
+		return
+	}
+	// Preserve redirects to other origins and non-HTTP schemes verbatim.
+	if (target.Host != "" && !strings.EqualFold(target.Host, w.host)) ||
+		(target.Scheme != "" && target.Scheme != "http" && target.Scheme != "https") {
+		return
+	}
+	if target.Path == AdminInternalPrefix || strings.HasPrefix(target.Path, AdminInternalPrefix+"/") {
+		rewriteAdminPath(target, AdminInternalPrefix, w.externalPrefix)
+		w.Header().Set("Location", target.String())
+	}
+}
+
+func (w *adminResponseWriter) WriteHeader(status int) {
+	w.rewriteLocation()
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *adminResponseWriter) Write(body []byte) (int, error) {
+	w.rewriteLocation()
+	return w.ResponseWriter.Write(body)
+}
+
+func (w *adminResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func (w *adminResponseWriter) Flush() {
+	w.rewriteLocation()
+	_ = http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+func (w *adminResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return http.NewResponseController(w.ResponseWriter).Hijack()
+}
+
+func (w *adminResponseWriter) Push(target string, options *http.PushOptions) error {
+	if pusher, ok := w.ResponseWriter.(http.Pusher); ok {
+		return pusher.Push(target, options)
+	}
+	return http.ErrNotSupported
+}
+
+func (w *adminResponseWriter) CloseNotify() <-chan bool {
+	if notifier, ok := w.ResponseWriter.(http.CloseNotifier); ok {
+		return notifier.CloseNotify()
+	}
+	return nil
+}
+
+// Both prefixes are single ASCII path segments. Preserve the escaped suffix
+// of RawPath, including encoded slashes, even when the prefix was escaped.
+func rewriteAdminPath(target *url.URL, from, to string) {
+	if target.RawPath != "" {
+		raw := target.EscapedPath()
+		end := 0
+		for decoded := 0; decoded < len(from); decoded++ {
+			if raw[end] == '%' {
+				end += 3
+			} else {
+				end++
+			}
+		}
+		target.RawPath = to + raw[end:]
+	}
+	target.Path = to + strings.TrimPrefix(target.Path, from)
+}
 
 func NewAdminMux(publicEngine, adminEngine http.Handler, initialSuffix string) *AdminMux {
 	m := &AdminMux{
@@ -68,14 +155,15 @@ func (m *AdminMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/"+suffix || strings.HasPrefix(r.URL.Path, "/"+suffix+"/") {
 			// Rewrite path so the admin engine (mounted at AdminInternalPrefix)
 			// sees a stable prefix regardless of the current suffix.
-			rewritten := AdminInternalPrefix + strings.TrimPrefix(r.URL.Path, "/"+suffix)
 			// Clone the request rather than mutate the caller's copy.
 			r2 := r.Clone(r.Context())
-			r2.URL.Path = rewritten
-			if r2.URL.RawPath != "" {
-				r2.URL.RawPath = AdminInternalPrefix + strings.TrimPrefix(r2.URL.RawPath, "/"+suffix)
-			}
-			m.adminEngine.ServeHTTP(w, r2)
+			rewriteAdminPath(r2.URL, "/"+suffix, AdminInternalPrefix)
+			// This application is mounted at /{suffix}; do not let an incoming
+			// forwarded prefix prepend an unrecognizable path to Gin redirects.
+			r2.Header.Del("X-Forwarded-Prefix")
+			m.adminEngine.ServeHTTP(&adminResponseWriter{
+				ResponseWriter: w, externalPrefix: "/" + suffix, host: r.Host,
+			}, r2)
 			return
 		}
 	}

@@ -597,6 +597,8 @@ docker compose logs app | grep "Admin suffix"
 
 如果配置了通知渠道，后缀变更也会发送到通知渠道。
 
+入口请保留末尾 `/`，`/__admin/` 是禁止外部直达的内部路径。旧部署出现跳转后 404 时，先使用带 `/` 的完整入口并升级应用。登录返回 `428` 表示需要先完成人机验证，并不表示密码错误；完成 Cap / Turnstile 验证后再登录，已启用 TOTP 时还需填写动态验证码。详见 [入口 404 排查](./docs/OPERATIONS.md#admin-entry)及[登录 428 排查](./docs/OPERATIONS.md#admin-login-captcha)。
+
 ### 5. 可以把 `.env` 和 `configs/config.yaml` 提交到 GitHub 吗？
 
 不可以。它们包含管理员密码、数据库密码、Redis 密码、加密密钥、Cap Secret 等敏感信息。本项目已经在 `.gitignore` 和 `.dockerignore` 中排除了这些文件。
