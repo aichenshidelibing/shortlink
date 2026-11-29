@@ -1,13 +1,15 @@
 # Shortlink - 高安全短链服务
 🔗 一个基于 Go 的短链系统，提供公开短链创建、动态管理后台、API Key 接入、通知告警、举报处理和多层安全防护。
 
+📖 **[API 文档与调用指南](./API.md)**：工作原理、鉴权、参数与响应、批量创建、自助管理、后台 API，以及 curl / Python / JavaScript 示例。
+
 ## 特性
 
 - **公开创建短链**：无需注册即可创建短链，可配置隐私确认、Cap 自托管人机验证、异常访问升级 Cloudflare Turnstile。
 - **短链能力**：支持自定义短码、访问密码、过期时间、一次性链接、二维码展示。
 - **动态管理后台**：管理入口使用动态后缀，可手动/定时轮换，内部别名禁止直连。
 - **管理员安全**：固定管理员账号、bcrypt 密码、TOTP 双因素认证、Session Cookie。
-- **API Key 接入**：后台创建 API Key 后，可通过 `/api/v1/links` 创建短链。
+- **API Key 接入**：支持单条/批量创建、权限和额度控制；创建响应返回管理链接，便于后续修改或删除。参见 [API 文档](./API.md)。
 - **通知系统**：支持飞书、Telegram、钉钉、企业微信、Bark、Discord、Email、通用 Webhook。
 - **用户消息公告**：后台可配置公开页消息，支持 info/success/warn/danger 等级和浅/深色主题。
 - **举报与审核**：公开页可举报短链，后台可人工处理或自动处理。
@@ -311,26 +313,27 @@ docker compose up -d app
 
 ### API 接入
 
-详见 [API.md](./API.md)。
+完整说明见 **[API 文档与调用指南](./API.md)**，包括 [工作原理](./API.md#principles)、[鉴权与额度](./API.md#conventions)、[接口参数](./API.md#create-link)、[批量创建](./API.md#batch-create)、[自助管理](./API.md#manage-link)、[后台 API](./API.md#admin-api) 和 [Python / JavaScript 示例](./API.md#sdk-examples)。
 
-公开创建示例：
+服务先校验 URL 和策略，再生成随机短码，将目标 URL 加密保存到 MySQL；访问时检查有效期、密码和一次性状态，通过后返回 HTTP 302 跳转。Redis 用于部分链接缓存和限速，创建响应中的编辑令牌用于后续管理短链。
 
-```bash
-curl -X POST http://localhost:8080/api/links \
-  -F "url=https://example.com" \
-  -F "privacy_agree=true"
-```
-
-API Key 创建示例：
+自动化接入先登录动态管理后台创建 API Key：单条创建授予 `links:create`，批量创建授予 `links:batch_create`。然后调用：
 
 ```bash
-curl -X POST http://localhost:8080/api/v1/links \
-  -H "X-API-Key: sl_你的API密钥" \
-  -H "Content-Type: application/json" \
-  -d '{"url":"https://example.com","ttl":86400,"is_once":false}'
+export BASE_URL='http://127.0.0.1:8080'  # 替换为实际访问地址和部署端口
+export API_KEY='sl_替换为后台创建的真实密钥'
+
+curl --fail-with-body -sS "$BASE_URL/api/v1/links" \
+  -H "X-API-Key: $API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data '{"url":"https://example.com/docs","ttl":86400}'
 ```
 
-> 当前 `/api/v1` 注册了 API Key 单条创建接口 `POST /api/v1/links` 和批量创建接口 `POST /api/v1/links/batch`；列表、删除、统计接口目前通过管理后台提供。
+成功返回 `data.short_code`、`data.short_url`、`data.edit_token`、`data.manage_url` 等字段。请保存管理链接，后续可用编辑令牌 [读取、修改或删除自己的短链](./API.md#manage-link)。API Key 路由无需隐私确认和验证码，仍受权限、额度、IP 限速和域名策略约束。
+
+公开创建使用 `POST /api/links`；启用验证码时须先完成 Cap 或 Turnstile 验证，并按配置提交 `privacy_agree=true`，见 [公开配置与验证码流程](./API.md#public-config)。批量使用 `POST /api/v1/links/batch`，单批最多 50 项，HTTP 200 时仍须检查逐项结果。
+
+> 当前 `/api/v1` 提供单条和批量创建。单条短链的修改、删除使用创建时的编辑令牌；站点级列表、统计及其他管理能力使用管理员 Session 调用后台 API。
 
 ---
 
