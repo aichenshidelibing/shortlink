@@ -23,6 +23,7 @@ clean:
 test:
 	go test ./...
 	$(MAKE) test-lifecycle
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/test_deploy_docker.py -v
 
 test-lifecycle:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_lifecycle*.py' -v

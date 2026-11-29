@@ -69,6 +69,7 @@ git pull --ff-only origin main
 
 - Docker >= 20.10
 - Docker Compose v2 或 `docker compose` 插件
+- Docker Buildx 插件（`docker buildx version` 可正常运行）
 - Python 3.9+、Git、Bash（部署及管理脚本需要）
 - Go 1.26（仅本地开发需要；Docker 构建会使用 Go 1.26.5）
 - 建议内存 >= 1GB
@@ -198,6 +199,22 @@ server {
 # 2. 构建并启动
 docker compose up --build -d
 ```
+
+### 构建失败排查
+
+如果出现 `Docker Compose requires buildx plugin to be installed`，先执行 `docker buildx version` 检查插件。使用 Docker 官方 APT 仓库安装 Docker 时，安装 `docker-buildx-plugin`；使用 Debian/Ubuntu 发行版仓库的 `docker.io` 时，安装 `docker-buildx`。例如：
+
+```bash
+# Docker 官方 APT 仓库（非 root 用户需加 sudo）
+apt-get update && apt-get install -y docker-buildx-plugin
+
+# 使用发行版 docker.io 时，改为安装以下包
+apt-get update && apt-get install -y docker-buildx
+```
+
+如果同时出现 `Image shortlink_-app Building` 和 `invalid reference format`，是旧安装器生成的项目名末尾多了 `_`，Compose 自动拼接出了非法镜像名。更新后的配置显式使用 `shortlink-app:<项目名>`，同时修正新安装的项目名生成逻辑。
+
+已经生成 `.env` 的安装保留原来的 `COMPOSE_PROJECT_NAME`，避免切换数据卷。更新文件、安装 Buildx 后，在项目目录执行 `docker compose up --build -d` 即可重试，无需删除数据卷。`index.html` 的 `read/write on closed pipe` 通常是构建提前终止的连带报错，无需删除或重建 HTML 文件。
 
 ### 常用命令
 

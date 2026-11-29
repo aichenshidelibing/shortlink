@@ -1,6 +1,9 @@
 services:
   app:
     build: .
+    # Project names ending in '_' are valid Compose names, but '<project>-app'
+    # is not always a valid image repository. Keep the project in the tag.
+    image: "shortlink-app:${COMPOSE_PROJECT_NAME:-shortlink}"
     container_name: ${CONTAINER_PREFIX:-shortlink}-app
     ports:
       # Bind to loopback only. Public exposure is the reverse proxy's job

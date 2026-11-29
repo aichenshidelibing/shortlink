@@ -35,6 +35,19 @@ detect_compose() {
     exit 1
 }
 
+ensure_buildx() {
+    docker buildx version >/dev/null 2>&1 && return 0
+    {
+        echo -e "${RED}Docker Buildx 插件未安装或不可用，已在写入配置和启动服务前停止${NC}"
+        echo "请按 Docker 的安装来源安装对应插件（非 root 用户需加 sudo）："
+        echo "  Docker 官方 APT 仓库: apt-get update && apt-get install -y docker-buildx-plugin"
+        echo "  Debian/Ubuntu 发行版仓库: apt-get update && apt-get install -y docker-buildx"
+        echo "  Docker 官方 RPM 仓库: dnf install -y docker-buildx-plugin"
+        echo "确认 docker buildx version 成功后，重新运行 bash deploy.sh。"
+    } >&2
+    return 1
+}
+
 ensure_docker() {
     if command -v docker >/dev/null 2>&1; then
         detect_compose
@@ -47,7 +60,7 @@ ensure_docker() {
         detect_compose
         return 0
     fi
-    if command -v apt-get >/dev/null 2>&1 && sudo apt-get update -qq && sudo apt-get install -y -qq docker.io docker-compose-v2 2>/dev/null; then
+    if command -v apt-get >/dev/null 2>&1 && sudo apt-get update -qq && sudo apt-get install -y -qq docker.io docker-compose-v2 docker-buildx 2>/dev/null; then
         echo -e "${GREEN}✓ Docker 已通过 apt 安装${NC}"
         detect_compose
         return 0
@@ -301,7 +314,7 @@ compose_project_name() {
     if [ -n "${COMPOSE_PROJECT_NAME:-}" ]; then
         printf '%s' "$COMPOSE_PROJECT_NAME"
     else
-        basename "$SCRIPT_DIR" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_-' '_'
+        printf '%s' "$(basename "$SCRIPT_DIR")" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_-' '_'
     fi
 }
 
@@ -532,6 +545,7 @@ main() {
     python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' || { echo "需要 Python 3.9+" >&2; return 1; }
     echo "Shortlink $(cat "$SCRIPT_DIR/VERSION") 安装向导"
     ensure_docker
+    ensure_buildx
     echo -e "${GREEN}Docker: $(docker --version)${NC}"
     echo ""
 
