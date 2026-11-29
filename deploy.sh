@@ -37,8 +37,47 @@ detect_compose() {
 
 ensure_buildx() {
     docker buildx version >/dev/null 2>&1 && return 0
+    echo -e "${YELLOW}>>> Docker Buildx 不可用，尝试自动安装...${NC}"
+    local -a elevate=() packages=(docker-buildx-plugin docker-buildx) install_args=(install -y)
+    local manager="" package
+    if [ "$(id -u)" != "0" ]; then
+        if command -v sudo >/dev/null 2>&1; then
+            elevate=(sudo)
+        else
+            echo -e "${RED}自动安装 Buildx 需要 root 权限；请以 root 运行脚本，或安装并授权 sudo 后重试${NC}" >&2
+            return 1
+        fi
+    fi
+
+    if command -v apt-get >/dev/null 2>&1; then
+        manager=apt-get
+        install_args=(install -y --no-remove --no-install-recommends)
+        if command -v dpkg-query >/dev/null 2>&1 && \
+            [ "$(dpkg-query -W -f='${Status}' docker.io 2>/dev/null)" = "install ok installed" ]; then
+            packages=(docker-buildx docker-buildx-plugin)
+        fi
+        if ! "${elevate[@]}" apt-get update; then
+            echo -e "${YELLOW}⚠ 软件包索引更新失败，将继续尝试使用现有索引安装 Buildx${NC}" >&2
+        fi
+    elif command -v dnf >/dev/null 2>&1; then
+        manager=dnf
+    elif command -v yum >/dev/null 2>&1; then
+        manager=yum
+    else
+        echo -e "${YELLOW}未找到支持的包管理器（apt-get / dnf / yum）${NC}" >&2
+    fi
+
+    if [ -n "$manager" ]; then
+        for package in "${packages[@]}"; do
+            echo -e "${BLUE}>>> 使用 ${manager} 安装 ${package} ...${NC}"
+            if "${elevate[@]}" "$manager" "${install_args[@]}" "$package" && docker buildx version >/dev/null 2>&1; then
+                echo -e "${GREEN}✓ Docker Buildx 已安装并通过检查${NC}"
+                return 0
+            fi
+        done
+    fi
     {
-        echo -e "${RED}Docker Buildx 插件未安装或不可用，已在写入配置和启动服务前停止${NC}"
+        echo -e "${RED}Docker Buildx 自动安装失败，已在写入配置和启动服务前停止${NC}"
         echo "请按 Docker 的安装来源安装对应插件（非 root 用户需加 sudo）："
         echo "  Docker 官方 APT 仓库: apt-get update && apt-get install -y docker-buildx-plugin"
         echo "  Debian/Ubuntu 发行版仓库: apt-get update && apt-get install -y docker-buildx"

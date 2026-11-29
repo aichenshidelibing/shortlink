@@ -4,6 +4,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -16,6 +17,112 @@ DOCKER = shutil.which("docker")
 HAS_COMPOSE = bool(DOCKER) and subprocess.run(
     [DOCKER, "compose", "version"], capture_output=True, timeout=15,
 ).returncode == 0
+BASH = shutil.which("bash")
+
+
+MOCK_COMMAND = r'''
+import json
+import os
+from pathlib import Path
+import sys
+
+state_file = Path(os.environ["MOCK_STATE"])
+state = json.loads(state_file.read_text())
+
+def dispatch(name, args, via_sudo=False):
+    with open(os.environ["MOCK_LOG"], "a") as handle:
+        handle.write(json.dumps({"command": name, "args": args, "via_sudo": via_sudo}) + "\n")
+    if name == "sudo":
+        if not args or args[0] not in ("apt-get", "dnf", "yum"):
+            return 98
+        return dispatch(args[0], args[1:], True)
+    if name == "id":
+        print(state["uid"])
+        return 0
+    if name == "docker":
+        if args == ["buildx", "version"]:
+            return 0 if state["available"] else 1
+        if args == ["compose", "version"]:
+            return 0
+        return 97
+    if name == "dpkg-query":
+        if args[-1:] == ["docker.io"] and state["distro_docker"]:
+            print("install ok installed", end="")
+            return 0
+        return 1
+    if name in ("apt-get", "dnf", "yum"):
+        if args[0] == "update":
+            return state["update_status"]
+        if args[0] == "install" and args[-1] == state["successful_package"]:
+            if state["usable_after_install"]:
+                state["available"] = True
+                state_file.write_text(json.dumps(state))
+            return 0
+        return 100
+    return 96
+
+raise SystemExit(dispatch(Path(sys.argv[0]).name, sys.argv[1:]))
+'''
+
+
+class BuildxSandbox:
+    """Expose only mock package managers, never the host's package installation tools."""
+
+    def __init__(self, *, managers=("apt-get",), sudo=False, **overrides):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.temporary.name)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        state = dict(uid=0, available=False, distro_docker=False, update_status=0,
+                     successful_package="docker-buildx-plugin", usable_after_install=True)
+        state.update(overrides)
+        self.state_file = self.root / "state.json"
+        self.state_file.write_text(json.dumps(state))
+        self.log = self.root / "commands.jsonl"
+        commands = ["docker", "id", "dpkg-query", "git", "curl", "openssl", *managers]
+        if sudo:
+            commands.append("sudo")
+        for name in commands:
+            command = self.bin / name
+            command.write_text("#!" + sys.executable + "\n" + MOCK_COMMAND)
+            command.chmod(0o755)
+        # These tools only read local files or run the script's Python version check.
+        for name, executable in (("python3", sys.executable), ("dirname", shutil.which("dirname")),
+                                 ("cat", shutil.which("cat"))):
+            (self.bin / name).symlink_to(executable)
+        self.env = dict(os.environ, PATH=str(self.bin), MOCK_STATE=str(self.state_file),
+                        MOCK_LOG=str(self.log), SHORTLINK_ENV_FILE=".env",
+                        SHORTLINK_SKIP_DOCKER_MIRROR="true", SHORTLINK_SKIP_IMAGE_PULLS="true")
+        self.env.pop("BASH_ENV", None)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.temporary.cleanup()
+
+    def calls(self, command=None):
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+        return calls if command is None else [item for item in calls if item["command"] == command]
+
+    def installed_packages(self, command="apt-get"):
+        return [call["args"][-1] for call in self.calls(command) if call["args"][0] == "install"]
+
+    def run_helper(self):
+        return subprocess.run(
+            [BASH, "-c", "set -e\n" + BUILDX_HELPER + '\nensure_buildx\nprintf "continued"\n'],
+            cwd=self.root, env=self.env, text=True, capture_output=True, timeout=15,
+        )
+
+    def run_installer(self):
+        installer = SOURCE[:SOURCE.rindex('case "${1:-}" in')]
+        (self.root / "deploy.sh").write_text(installer + "\nmain\n")
+        (self.root / "VERSION").write_text("test\n")
+        (self.root / ".env").write_text("ORIGINAL_VALUE=preserve-me\n")
+        return subprocess.run(
+            [BASH, str(self.root / "deploy.sh")], cwd=self.root, env=self.env,
+            stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=15,
+        )
 
 
 class DeploymentHelpers(unittest.TestCase):
@@ -44,45 +151,107 @@ class DeploymentHelpers(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, name + "_mysql-data")
 
-    def test_available_buildx_is_accepted(self):
-        result = self.shell(
-            'docker() { [ "$*" = "buildx version" ]; }\n' + BUILDX_HELPER,
-            "ensure_buildx",
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_missing_buildx_stops_before_writing_configuration(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
-            installer = SOURCE[:SOURCE.rindex('case "${1:-}" in')]
-            (root / "deploy.sh").write_text(installer + "\nmain\n")
-            (root / "VERSION").write_text("test\n")
-            (root / ".env").write_text("ORIGINAL_VALUE=preserve-me\n")
-            (root / "bin").mkdir()
-            docker = root / "bin" / "docker"
-            docker.write_text(
-                '#!/usr/bin/env bash\n'
-                'printf \'%s\\n\' "$*" >> "$MOCK_DOCKER_LOG"\n'
-                'if [ "$*" = "compose version" ]; then exit 0; fi\n'
-                'exit 1\n'
-            )
-            docker.chmod(0o755)
-            log = root / "docker.log"
-            env = dict(
-                os.environ, PATH=str(root / "bin") + os.pathsep + os.environ["PATH"],
-                MOCK_DOCKER_LOG=str(log), SHORTLINK_ENV_FILE=".env",
-                SHORTLINK_SKIP_DOCKER_MIRROR="true", SHORTLINK_SKIP_IMAGE_PULLS="true",
-            )
-            result = subprocess.run(
-                ["bash", str(root / "deploy.sh")], cwd=root, env=env,
-                stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=10,
-            )
+class BuildxInstallation(unittest.TestCase):
+    def assert_ready(self, result):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.endswith("continued"), result.stdout)
+
+    def test_available_buildx_does_not_install_packages(self):
+        with BuildxSandbox(available=True) as sandbox:
+            self.assert_ready(sandbox.run_helper())
+            self.assertEqual([(call["command"], call["args"]) for call in sandbox.calls()],
+                             [("docker", ["buildx", "version"])])
+
+    def test_root_installs_official_apt_package_without_sudo(self):
+        with BuildxSandbox() as sandbox:
+            self.assert_ready(sandbox.run_helper())
+            self.assertFalse((sandbox.bin / "sudo").exists())
+            self.assertEqual(sandbox.installed_packages(), ["docker-buildx-plugin"])
+            install = next(call for call in sandbox.calls("apt-get") if call["args"][0] == "install")
+            self.assertIn("--no-remove", install["args"])
+            self.assertIn("--no-install-recommends", install["args"])
+            self.assertFalse(install["via_sudo"])
+            self.assertEqual(len(sandbox.calls("docker")), 2)
+
+    def test_distro_docker_prefers_distro_apt_package(self):
+        with BuildxSandbox(distro_docker=True, successful_package="docker-buildx") as sandbox:
+            self.assert_ready(sandbox.run_helper())
+            self.assertEqual(sandbox.installed_packages(), ["docker-buildx"])
+
+    def test_apt_falls_back_to_other_package_name(self):
+        for distro, fallback in ((False, "docker-buildx"), (True, "docker-buildx-plugin")):
+            with self.subTest(distro=distro), BuildxSandbox(
+                    distro_docker=distro, successful_package=fallback) as sandbox:
+                self.assert_ready(sandbox.run_helper())
+                first = "docker-buildx" if distro else "docker-buildx-plugin"
+                self.assertEqual(sandbox.installed_packages(), [first, fallback])
+
+    def test_nonroot_uses_sudo_for_package_manager(self):
+        with BuildxSandbox(uid=1000, sudo=True) as sandbox:
+            self.assert_ready(sandbox.run_helper())
+            self.assertTrue(sandbox.calls("sudo"))
+            self.assertTrue(all(call["via_sudo"] for call in sandbox.calls("apt-get")))
+
+    def test_nonroot_without_sudo_does_not_run_package_manager(self):
+        with BuildxSandbox(uid=1000) as sandbox:
+            result = sandbox.run_helper()
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("docker-buildx-plugin", result.stderr)
+            self.assertFalse(sandbox.calls("apt-get"))
+            self.assertIn("root", result.stderr)
+
+    def test_rpm_package_managers_install_and_verify(self):
+        for manager in ("dnf", "yum"):
+            with self.subTest(manager=manager), BuildxSandbox(managers=(manager,)) as sandbox:
+                self.assert_ready(sandbox.run_helper())
+                self.assertEqual(sandbox.installed_packages(manager), ["docker-buildx-plugin"])
+                self.assertIn("-y", sandbox.calls(manager)[0]["args"])
+                self.assertEqual(len(sandbox.calls("docker")), 2)
+
+    def test_rpm_package_managers_try_distribution_fallback(self):
+        for manager in ("dnf", "yum"):
+            with self.subTest(manager=manager), BuildxSandbox(
+                    managers=(manager,), successful_package="docker-buildx") as sandbox:
+                self.assert_ready(sandbox.run_helper())
+                self.assertEqual(sandbox.installed_packages(manager), ["docker-buildx-plugin", "docker-buildx"])
+
+    def test_apt_uses_cached_indexes_if_update_fails(self):
+        with BuildxSandbox(update_status=100) as sandbox:
+            self.assert_ready(sandbox.run_helper())
+            self.assertEqual(sandbox.calls("apt-get")[0]["args"][0], "update")
+            self.assertEqual(sandbox.installed_packages(), ["docker-buildx-plugin"])
+
+    def test_failed_package_installation_is_reported(self):
+        with BuildxSandbox(successful_package=None) as sandbox:
+            result = sandbox.run_helper()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(sandbox.installed_packages(), ["docker-buildx-plugin", "docker-buildx"])
             self.assertIn("docker-buildx", result.stderr)
-            self.assertEqual((root / ".env").read_text(), "ORIGINAL_VALUE=preserve-me\n")
-            self.assertEqual(log.read_text().splitlines(), ["compose version", "buildx version"])
-            self.assertFalse((root / "configs").exists())
+
+    def test_successful_package_command_requires_working_plugin(self):
+        with BuildxSandbox(usable_after_install=False) as sandbox:
+            result = sandbox.run_helper()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertGreaterEqual(len(sandbox.calls("docker")), 2)
+            self.assertFalse(json.loads(sandbox.state_file.read_text())["available"])
+
+    def test_unsupported_package_manager_is_reported(self):
+        with BuildxSandbox(managers=()) as sandbox:
+            result = sandbox.run_helper()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("docker-buildx", result.stderr)
+            self.assertFalse(sandbox.calls("apt-get"))
+
+    def test_failed_auto_install_stops_before_writing_configuration(self):
+        with BuildxSandbox(successful_package=None) as sandbox:
+            result = sandbox.run_installer()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual((sandbox.root / ".env").read_text(), "ORIGINAL_VALUE=preserve-me\n")
+            self.assertFalse((sandbox.root / "configs").exists())
+            docker_calls = [call["args"] for call in sandbox.calls("docker")]
+            self.assertIn(["compose", "version"], docker_calls)
+            self.assertFalse(any("up" in args or "down" in args for args in docker_calls))
+            self.assertEqual(sandbox.installed_packages(), ["docker-buildx-plugin", "docker-buildx"])
 
 
 @unittest.skipUnless(HAS_COMPOSE, "Docker Compose CLI is not installed")

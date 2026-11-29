@@ -69,7 +69,7 @@ git pull --ff-only origin main
 
 - Docker >= 20.10
 - Docker Compose v2 或 `docker compose` 插件
-- Docker Buildx 插件（`docker buildx version` 可正常运行）
+- Docker Buildx 插件（缺失时安装脚本会通过 APT / DNF / YUM 自动安装；非 root 用户需要 sudo）
 - Python 3.9+、Git、Bash（部署及管理脚本需要）
 - Go 1.26（仅本地开发需要；Docker 构建会使用 Go 1.26.5）
 - 建议内存 >= 1GB
@@ -202,7 +202,9 @@ docker compose up --build -d
 
 ### 构建失败排查
 
-如果出现 `Docker Compose requires buildx plugin to be installed`，先执行 `docker buildx version` 检查插件。使用 Docker 官方 APT 仓库安装 Docker 时，安装 `docker-buildx-plugin`；使用 Debian/Ubuntu 发行版仓库的 `docker.io` 时，安装 `docker-buildx`。例如：
+安装脚本会先运行 `docker buildx version`，插件缺失或不可用时自动安装，通过检查后继续部署，无需预先手动安装 Buildx。支持 APT、DNF、YUM；root 用户直接安装，非 root 用户通过 sudo 提权。APT 会优先选择匹配现有 Docker 来源的包，并禁止卸载已有软件；脚本不会主动重启 Docker。
+
+自动安装或复检失败时，脚本才会停止并给出手动处理指引。如果手动运行 Compose 时出现 `Docker Compose requires buildx plugin to be installed`，可重新运行 `bash deploy.sh` 让安装向导自动补齐插件，或手动安装：
 
 ```bash
 # Docker 官方 APT 仓库（非 root 用户需加 sudo）
