@@ -35,16 +35,18 @@ class SimulatedDocker(Lifecycle):
         refs = ["mysql:8.4", "redis:8-alpine", "tiago2/cap:latest", "valkey/valkey:9-alpine", "golang:test", "alpine:test"]
         self.images = {ref: "sha256:" + str(i) * 64 for i, ref in enumerate(refs, 1)}
         self.registry = dict(self.images)
+        self.images["shortlink-app:latest"] = "sha256:" + "a" * 64
         self.containers = [self.container(name, item.get("image")) for name, item in self.config["services"].items()]
         self.volumes = ["shortlink_mysql-data", "shortlink_redis-data", "shortlink_cap-valkey-data"]
         self.networks = ["shortlink_shortlink"]
         self.shared = set()
         self.fail_pull = self.fail_build = self.fail_volume = False
         self.ready_checked = False
+        self.build_labels = {}
 
     def container(self, name, ref=None):
         return {"Id": name + "-container", "Image": self.images.get(ref, "sha256:" + "a" * 64),
-                "Config": {"Labels": {"com.docker.compose.project": "shortlink", "com.docker.compose.service": name,
+                "Config": {"Image": ref or "shortlink-app:latest", "Labels": {"com.docker.compose.project": "shortlink", "com.docker.compose.service": name,
                                       "com.docker.compose.project.working_dir": str(self.root)}},
                 "State": {"Running": True, "Health": {"Status": "healthy"}},
                 "Mounts": [{"Type": "volume", "Name": "external-user-volume"}]}
@@ -65,7 +67,9 @@ class SimulatedDocker(Lifecycle):
         elif args[:2] == ("container", "inspect"):
             output = json.dumps(self.containers)
         elif args[:2] == ("container", "rm"):
-            self.containers = []
+            self.containers = [c for c in self.containers if c["Id"] not in args[2:]]
+        elif args[:2] in [("volume", "inspect"), ("network", "inspect")]:
+            output = json.dumps([{"Name": args[2], "Labels": {"com.docker.compose.project": "shortlink"}}])
         elif args[:2] == ("volume", "ls"):
             output = "\n".join(self.volumes)
         elif args[:2] == ("network", "ls"):
@@ -82,7 +86,7 @@ class SimulatedDocker(Lifecycle):
             ref = args[-1]
             image = self.images.get(ref, ref if ref in self.images.values() else "")
             if not image:
-                return subprocess.CompletedProcess(args, 1, "", "")
+                return subprocess.CompletedProcess(args, 1, "", "Error response from daemon: No such image: " + ref)
             output = image if "--format" in args else json.dumps([{"Id": image, "RepoTags": [r for r, i in self.images.items() if i == image]}])
         elif args[:2] == ("image", "rm"):
             ref = args[2]
@@ -108,10 +112,15 @@ class SimulatedDocker(Lifecycle):
             if self.fail_build:
                 raise LifecycleError("build failed")
             self.images["shortlink-app:latest"] = "sha256:" + "b" * 64
+            arguments = {argument.split("=", 1)[0]: argument.split("=", 1)[1]
+                         for argument in args if "=" in argument}
+            self.build_labels = {"org.opencontainers.image.revision": arguments.get("VCS_REF", ""),
+                                 "org.opencontainers.image.version": arguments.get("APP_VERSION", "")}
             output = ""
         elif args[0] == "up":
             self.containers = [self.container(name, item.get("image")) for name, item in self.config["services"].items()]
             self.containers[0]["Image"] = self.images.get("shortlink-app:latest", self.containers[0]["Image"])
+            self.containers[0]["Config"]["Labels"].update(self.build_labels)
             output = ""
         else:
             raise AssertionError(args)
@@ -154,6 +163,8 @@ class LifecycleTests(unittest.TestCase):
         self.environment.start()
         self.addCleanup(self.environment.stop)
         self.service = SimulatedDocker(self.root)
+        self.service.pull_retries = 1
+        self.service.pull_retry_delay = 0
         self.service.record()
         self.service.calls.clear()
         self.original_env = (self.root / ".env").read_bytes()
@@ -186,7 +197,7 @@ class LifecycleTests(unittest.TestCase):
         target = self.source_update()
         self.service.update()
         self.assertEqual(target, git(self.root, "rev-parse", "HEAD"))
-        self.assertTrue(any(c[:3] == ("compose", "build", "--pull") for c in self.service.calls))
+        self.assertTrue(any(c[:2] == ("compose", "build") for c in self.service.calls))
         backup = self.service.backup_path
         self.assertEqual(self.original_env, (backup / "env").read_bytes())
         self.assertIn("CREATE DATABASE", gzip.open(backup / "mysql.sql.gz", "rt").read())
@@ -251,6 +262,7 @@ class LifecycleTests(unittest.TestCase):
         old = git(self.root, "rev-parse", "HEAD")
         self.source_update()
         self.service.fail_pull = True
+        self.service.images.pop("tiago2/cap:latest")
         with self.assertRaisesRegex(LifecycleError, "registry"):
             self.service.update()
         self.assertEqual(old, git(self.root, "rev-parse", "HEAD"))

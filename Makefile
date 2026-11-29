@@ -25,7 +25,7 @@ test:
 	$(MAKE) test-lifecycle
 
 test-lifecycle:
-	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_lifecycle.py' -v
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_lifecycle*.py' -v
 
 manage:
 	bash manage.sh

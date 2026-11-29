@@ -60,7 +60,7 @@ git clone https://gh-proxy.com/https://github.com/aichenshidelibing/shortlink.gi
 如果你已经克隆过仓库，也可以直接更新：
 
 ```bash
-git pull origin main
+git pull --ff-only origin main
 ```
 
 ## 部署指南
@@ -91,6 +91,8 @@ bash manage.sh
 | 查看版本 | `bash manage.sh version` | 当前为 `1.5` |
 
 升级会备份配置与 MySQL，并保留密钥和数据卷；镜像检查在仓库配置的 tag 内比较内容变化，不自动跨主版本。卸载会永久删除短链数据和源码目录，运行时要求输入项目确认文字；其他项目和共用 Docker 资源保留。完整流程、清理边界、保留源码参数及失败恢复见 **[操作文档](./docs/OPERATIONS.md)**。
+
+升级检查会区分“仓库已最新”“同版本代码修订”和“发行版本更新”，并单独核对容器实际构建，先手动 `git pull` 也能识别旧容器。镜像拉取失败默认尝试最多 3 次，随后继续检查其余镜像；有缓存可继续使用并警告远端未确认，无缓存则在最后汇总并停止应用。卸载逐项处理并汇总错误，失败保留目录供重试；external 卷/网络、其他容器使用的镜像和无关镜像别名保留。重试、超时及缓存规则见 [操作文档](./docs/OPERATIONS.md#image-pull-retries)。
 
 ### 一键部署（推荐）
 

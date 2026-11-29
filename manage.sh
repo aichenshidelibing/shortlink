@@ -3,7 +3,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 VERSION="$(cat "$SCRIPT_DIR/VERSION")"
 usage() {
-    echo "Shortlink $VERSION — 安装 / 升级 / 卸载"
+    echo "Shortlink 仓库版本 $VERSION — 安装 / 升级 / 卸载"
+    echo "运行容器的实际版本和构建提交会在升级检查时单独核对。"
     echo '用法: bash manage.sh [install|update|uninstall|version] [操作参数]'
     echo '  install                运行安装向导'
     echo '  update [--check]        检查代码及全部镜像，按需备份升级'

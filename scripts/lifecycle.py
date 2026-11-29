@@ -31,6 +31,10 @@ class Lifecycle:
         self.project = project
         self.explicit_project = bool(project)
         self.backup_path = None
+        self.pull_retries = 3
+        self.pull_retry_delay = 2
+        self.pull_timeout = 300
+        self.last_image_checks = {}
 
     def local_path(self, value):
         path = Path(value)
@@ -59,17 +63,62 @@ class Lifecycle:
         command += ["-f", str(compose_file or self.root / "docker-compose.yml"), *args]
         return self.run(command, **kwargs)
 
-    def state(self):
+    def state(self, *, tolerate_corrupt=False):
         if not self.state_file.exists():
             return {}
         try:
             value = json.loads(self.state_file.read_text())
-            if isinstance(value, dict) and (value.get("root") == str(self.root) or
-                                            (self.explicit_project and value.get("project") == self.project)):
-                return value
         except (ValueError, OSError):
-            pass
-        raise LifecycleError("部署状态文件无效或属于其他安装目录，请核查 .shortlink-state.json")
+            value = None
+        if not isinstance(value, dict) or not isinstance(value.get("root"), str) or not value.get("root"):
+            if tolerate_corrupt:
+                print("警告：部署清单损坏，将仅使用已核实的配置及 Docker 归属标签清理。", flush=True)
+                return {}
+            raise LifecycleError("部署状态文件损坏，请核查 .shortlink-state.json")
+        if value["root"] != str(self.root) and not (self.explicit_project and value.get("project") == self.project):
+            raise LifecycleError("部署状态文件属于其他安装目录，请核查 .shortlink-state.json")
+        if self.project and value.get("project") and value["project"] != self.project:
+            raise LifecycleError("部署清单项目名与当前项目不一致，停止操作")
+        return value
+
+    def write_state(self, value):
+        descriptor, name = tempfile.mkstemp(prefix=".shortlink-state-", suffix=".tmp", dir=self.root)
+        temporary = Path(name)
+        try:
+            with os.fdopen(descriptor, "w") as handle:
+                json.dump(value, handle, indent=2)
+                handle.write("\n")
+            temporary.replace(self.state_file)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    @staticmethod
+    def normalized_ref(reference):
+        for prefix in ("docker.io/library/", "index.docker.io/library/", "docker.io/", "index.docker.io/"):
+            if reference.startswith(prefix):
+                reference = reference[len(prefix):]
+                break
+        if "@" not in reference and ":" not in reference.rsplit("/", 1)[-1]:
+            reference += ":latest"
+        return reference
+
+    @staticmethod
+    def image_ids(values):
+        if not isinstance(values, list):
+            return set()
+        return {value for value in values if isinstance(value, str) and re.fullmatch(r"sha256:[a-fA-F0-9]{64}", value)}
+
+    def remember_images(self, images, extra_ids=()):
+        """Record cleanup inventory without changing the last deployed revision/version."""
+        old = self.state()
+        ids = self.image_ids(old.get("managed_image_ids", []))
+        ids.update(self.image_ids(list(extra_ids) + list(images.values())))
+        refs = old.get("managed_image_refs", {})
+        refs = dict(refs) if isinstance(refs, dict) else {}
+        refs.update({self.normalized_ref(ref): image for ref, image in images.items() if image})
+        old.update({"schema": 2, "root": str(self.root), "project": self.project,
+                    "managed_image_ids": sorted(ids), "managed_image_refs": refs})
+        self.write_state(old)
 
     def version(self, revision=None):
         if revision:
@@ -93,7 +142,7 @@ class Lifecycle:
             raise LifecycleError("Compose 配置缺少 services")
         return config
 
-    def resolve_project(self, config=None):
+    def resolve_project(self, config=None, recorded_state=None):
         name = self.project or (config or {}).get("name")
         if not name:
             names = self.docker("ps", "-a", "--filter",
@@ -102,10 +151,12 @@ class Lifecycle:
             names = sorted(set(names))
             if len(names) > 1:
                 raise LifecycleError("此目录对应多个 Compose 项目，请使用 --project 指定")
-            name = names[0] if names else self.state().get("project")
+            name = names[0] if names else (self.state() if recorded_state is None else recorded_state).get("project")
         name = name or os.environ.get("COMPOSE_PROJECT_NAME") or re.sub(r"[^a-z0-9_-]", "", self.root.name.lower())
         if not name or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
             raise LifecycleError("无法确定合法的 Compose 项目名，请使用 --project 指定")
+        if recorded_state and recorded_state.get("project") and recorded_state["project"] != name:
+            raise LifecycleError("部署清单项目名与当前配置不一致，停止操作")
         self.project = name
         return name
 
@@ -127,9 +178,13 @@ class Lifecycle:
                 raise LifecycleError("项目名被其他安装目录使用，停止操作；移动过目录时请核查后显式指定 --project")
         return containers
 
-    def image_id(self, reference):
+    def image_id(self, reference, *, strict=False):
         result = self.docker("image", "inspect", "--format", "{{.Id}}", reference, check=False)
-        return result.stdout.strip() if result.returncode == 0 else ""
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip()
+        if strict and not re.search(r"no such (?:image|object):", result.stderr or "", re.I):
+            raise LifecycleError("无法核实镜像 %s（Docker 检查退出码 %s），请检查 daemon 后重试" % (reference, result.returncode))
+        return ""
 
     @staticmethod
     def build_images(dockerfile):
@@ -160,22 +215,37 @@ class Lifecycle:
         bases = self.build_images(dockerfile or "") if builds else set()
         return runtime, bases
 
+    @staticmethod
+    def external_resources(config, kind, project):
+        names = set()
+        for key, definition in (config or {}).get(kind, {}).items():
+            if isinstance(definition, dict) and definition.get("external"):
+                external = definition["external"]
+                name = external.get("name") if isinstance(external, dict) else None
+                names.add(definition.get("name") or name or key)
+        return names
+
     def save_state(self, config, images, bases):
-        old = self.state()
         containers = self.inspect_containers()
-        current_ids = {item["Image"] for item in containers}
-        current_ids.update(value for value in images.values() if value)
-        history = set(old.get("managed_image_ids", [])) | current_ids
-        state = {"schema": 1, "root": str(self.root), "project": self.project,
-                 "version": self.version(), "revision": self.git("rev-parse", "HEAD").stdout.strip(),
-                 "images": images, "build_bases": {ref: images[ref] for ref in bases},
-                 "managed_image_ids": sorted(history), "backup_dirs": old.get("backup_dirs", []), "updated_at": datetime.now(timezone.utc).isoformat()}
-        temporary = self.state_file.with_suffix(".tmp")
-        with temporary.open("w") as handle:
-            os.chmod(temporary, 0o600)
-            json.dump(state, handle, indent=2)
-            handle.write("\n")
-        temporary.replace(self.state_file)
+        observed = dict(images)
+        app_ids = {}
+        for container in containers:
+            labels = container.get("Config", {}).get("Labels") or {}
+            service = labels.get("com.docker.compose.service")
+            if config["services"].get(service, {}).get("build"):
+                app_ids[service] = container["Image"]
+            reference = container.get("Config", {}).get("Image")
+            if reference:
+                observed[reference] = container["Image"]
+        self.remember_images(observed, [item["Image"] for item in containers])
+        state = self.state()
+        state.update({"version": self.version(), "revision": self.git("rev-parse", "HEAD").stdout.strip(),
+                      "images": images, "build_bases": {ref: images[ref] for ref in bases},
+                      "app_image_ids": app_ids, "image_checks": self.last_image_checks,
+                      "external_volumes": sorted(set(state.get("external_volumes", [])) | self.external_resources(config, "volumes", self.project)),
+                      "external_networks": sorted(set(state.get("external_networks", [])) | self.external_resources(config, "networks", self.project)),
+                      "updated_at": datetime.now(timezone.utc).isoformat()})
+        self.write_state(state)
 
     def record(self):
         config = self.configuration()
@@ -249,7 +319,89 @@ class Lifecycle:
                 raise LifecycleError("服务未通过健康检查；数据卷和备份已保留，请查看 docker compose logs")
             time.sleep(3)
 
+    def configure_pulls(self):
+        for attribute, name, minimum, maximum in [
+            ("pull_retries", "SHORTLINK_PULL_RETRIES", 1, 10),
+            ("pull_retry_delay", "SHORTLINK_PULL_RETRY_DELAY", 0, 60),
+            ("pull_timeout", "SHORTLINK_PULL_TIMEOUT", 1, 3600),
+        ]:
+            try:
+                value = int(os.environ[name]) if name in os.environ else getattr(self, attribute)
+                if not minimum <= value <= maximum:
+                    raise ValueError()
+            except (ValueError, TypeError):
+                raise LifecycleError("%s 必须为 %s–%s 的整数" % (name, minimum, maximum)) from None
+            setattr(self, attribute, value)
+
+    def pull_image(self, reference):
+        before = self.image_id(reference)
+        if before:
+            self.remember_images({reference: before})
+        error = ""
+        for attempt in range(1, self.pull_retries + 1):
+            print("检查镜像：%s（%d/%d）" % (reference, attempt, self.pull_retries), flush=True)
+            try:
+                self.docker("pull", reference, capture=False, timeout=self.pull_timeout)
+                image = self.image_id(reference)
+                if not image:
+                    raise LifecycleError("拉取后无法读取镜像 ID")
+                self.remember_images({reference: image})
+                status = "first_cached" if not before else ("changed" if before != image else "unchanged")
+                messages = {"first_cached": "首次缓存下载完成（不是发现新发行版本）", "changed": "本地镜像内容有变化", "unchanged": "远端检查通过，本地镜像内容未变化"}
+                print("  " + messages[status], flush=True)
+                return {"id": image, "before": before, "status": status, "verified": True}
+            except (LifecycleError, OSError, subprocess.TimeoutExpired) as exc:
+                error = "拉取超时" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)
+                print("  警告：%s；%s" % (reference, error), flush=True)
+                if attempt < self.pull_retries:
+                    delay = self.pull_retry_delay * attempt
+                    print("  %s 秒后重试，之后仍会检查其他镜像。" % delay, flush=True)
+                    time.sleep(delay)
+        image = self.image_id(reference)
+        if image:
+            self.remember_images({reference: image})
+            print("  继续使用本地缓存；未确认远端最新状态：" + reference, flush=True)
+        else:
+            print("  无可用本地缓存；记录为阻塞项，继续检查其余镜像：" + reference, flush=True)
+        return {"id": image, "before": before, "status": "cached_unverified" if image else "missing", "verified": False, "error": error}
+
+    @staticmethod
+    def revision_matches(revision, target):
+        return isinstance(revision, str) and bool(re.fullmatch(r"[a-fA-F0-9]{7,64}", revision)) and target.lower().startswith(revision.lower())
+
+    def deployed_app(self, name, container, state):
+        if not container:
+            return "", ""
+        labels = container.get("Config", {}).get("Labels") or {}
+        revision = labels.get("org.opencontainers.image.revision", "")
+        release = labels.get("org.opencontainers.image.version", "")
+        if not re.fullmatch(r"[a-fA-F0-9]{7,64}", revision or ""):
+            image = container.get("Image")
+            ids = state.get("app_image_ids", {})
+            expected = ids.get(name) if isinstance(ids, dict) else None
+            revision = state.get("revision", "") if expected and expected == image else ""
+            if not release and revision:
+                release = state.get("version", "")
+        return revision, release
+
+    def verify_deployment(self, config, images, target, app_images, state):
+        """Health alone does not prove that Compose switched to the selected build/images."""
+        containers = self.inspect_containers()
+        for name, service in config["services"].items():
+            deployed = [container for container in containers
+                        if (container.get("Config", {}).get("Labels") or {}).get("com.docker.compose.service") == name]
+            if not deployed:
+                raise LifecycleError("升级后缺少服务容器：" + name)
+            for container in deployed:
+                if service.get("build"):
+                    revision, _ = self.deployed_app(name, container, state)
+                    if container.get("Image") != app_images.get(name) or not self.revision_matches(revision, target):
+                        raise LifecycleError("服务 %s 的实际构建或镜像与目标不符，未记录为部署成功" % name)
+                elif container.get("Image") != images.get(service.get("image")):
+                    raise LifecycleError("服务 %s 的实际镜像与选定镜像不符，未记录为部署成功" % name)
+
     def update(self, *, branch="main", check_only=False):
+        self.configure_pulls()
         if self.git("rev-parse", "--show-toplevel").stdout.strip() != str(self.root):
             raise LifecycleError("脚本必须位于 Shortlink Git 仓库根目录下")
         if self.git("status", "--porcelain", "--untracked-files=all").stdout.strip():
@@ -260,6 +412,7 @@ class Lifecycle:
         current_config = self.configuration()
         self.resolve_project(current_config)
         containers = self.inspect_containers()
+        state = self.state()
         old_sha = self.git("rev-parse", "HEAD").stdout.strip()
         self.git("check-ref-format", "--branch", branch)
         print("检查仓库 origin/" + branch, flush=True)
@@ -267,65 +420,110 @@ class Lifecycle:
         target = self.git("rev-parse", "FETCH_HEAD").stdout.strip()
         if self.git("merge-base", "--is-ancestor", old_sha, target, check=False).returncode:
             raise LifecycleError("本地与远端已分叉或本地领先，停止升级；不会重置或覆盖提交")
-        print("本体：%s -> %s；版本：%s -> %s" % (old_sha[:12], target[:12], self.version(), self.version(target)), flush=True)
+        release, target_release = self.version(), self.version(target)
+        source_changed = old_sha != target
+        if not source_changed:
+            print("仓库代码已是最新：%s（仓库发行版本 %s）" % (old_sha[:12], release), flush=True)
+        elif release == target_release:
+            print("发现同版本代码修订：%s -> %s；发行版本号相同，仍为 %s。" % (old_sha[:12], target[:12], release), flush=True)
+        else:
+            print("发现发行版本更新：%s -> %s；代码 %s -> %s" % (release, target_release, old_sha[:12], target[:12]), flush=True)
         with tempfile.TemporaryDirectory(prefix="shortlink-update-") as temporary:
             prospective = Path(temporary) / "docker-compose.yml"
             prospective.write_text(self.git("show", target + ":docker-compose.yml").stdout)
             config = self.configuration(prospective)
             dockerfile = self.git("show", target + ":Dockerfile").stdout
         runtime, bases = self.image_references(config, dockerfile)
-        state = self.state()
-        previous = dict(state.get("images", {}))
-        images, pulled_changes = {}, set()
-        for reference in sorted(runtime | bases):
-            before = self.image_id(reference)
-            if before:
-                previous[reference] = before
-            print("检查镜像：" + reference, flush=True)
-            self.docker("pull", reference, capture=False)
-            images[reference] = self.image_id(reference)
-            if not images[reference]:
-                raise LifecycleError("拉取后无法读取镜像 ID：" + reference)
-            if before != images[reference]:
-                pulled_changes.add(reference)
-            print("  " + ("已下载新镜像" if before != images[reference] else "已是最新"), flush=True)
         running_by_service = {(c.get("Config", {}).get("Labels") or {}).get("com.docker.compose.service"): c for c in containers}
+        app_outdated = False
+        for name, service in config["services"].items():
+            if not service.get("build"):
+                continue
+            container = running_by_service.get(name)
+            revision, running_release = self.deployed_app(name, container, state)
+            print("运行中 %s：发行版本 %s，构建提交 %s" % (name, running_release or "未知", revision[:12] or "未知"), flush=True)
+            if not self.revision_matches(revision, target):
+                app_outdated = True
+                print("  " + ("运行中的构建待更新，不能仅按磁盘版本判断。" if revision else "构建来源未知，需要首次核验重建，不代表发现新版本。"), flush=True)
+            reference = (container or {}).get("Config", {}).get("Image")
+            if reference and self.image_id(reference) != container.get("Image"):
+                app_outdated = True
+                print("  本地应用标签与运行镜像不一致，需要核验重建。", flush=True)
+        previous = dict(state.get("images", {}))
+        images, checks = {}, {}
+        for reference in sorted(runtime | bases):
+            result = self.pull_image(reference)
+            checks[reference] = result
+            if result["before"]:
+                previous[reference] = result["before"]
+            if result["id"]:
+                images[reference] = result["id"]
+        self.last_image_checks = checks
+        warnings = [ref for ref, result in checks.items() if not result["verified"]]
+        missing = [ref for ref, result in checks.items() if not result["id"]]
+        if warnings:
+            print("镜像检查汇总：%d 项远端未确认：%s" % (len(warnings), ", ".join(warnings)), flush=True)
+        if missing:
+            details = [ref + ": " + checks[ref].get("error", "无缓存") for ref in missing]
+            raise LifecycleError("全部镜像已检查；以下必要镜像拉取失败且无本地缓存，未切换代码或服务：\n" + "\n".join(details))
         runtime_changed = any(running_by_service.get(name, {}).get("Image") != images.get(service.get("image"))
                               for name, service in config["services"].items() if not service.get("build"))
         bases_changed = state.get("build_bases") != {ref: images[ref] for ref in bases}
-        source_changed = old_sha != target or state.get("revision") != target
-        unhealthy = set(config["services"]) != set(running_by_service) or any(
-            not c.get("State", {}).get("Running") or c.get("State", {}).get("Health", {}).get("Status", "healthy") != "healthy" for c in containers)
-        needs_build = source_changed or bases_changed
-        needs_update = needs_build or runtime_changed or unhealthy or bool(pulled_changes)
+        if bases_changed and bases:
+            print("基础镜像与上次部署不同或缺少部署基线，需要核验构建。", flush=True)
+        unhealthy_names = [name for name in config["services"] if name not in running_by_service or
+                           not running_by_service[name].get("State", {}).get("Running") or
+                           running_by_service[name].get("State", {}).get("Health", {}).get("Status", "healthy") != "healthy"]
+        needs_build = app_outdated or bases_changed
+        needs_update = source_changed or needs_build or runtime_changed or bool(unhealthy_names)
         if check_only:
-            print("检查完成：" + ("存在待应用更新" if needs_update else "本体和全部配置镜像均为最新") + "；未切换代码、备份或重启服务。")
+            print("检查完成：%s；未切换代码、备份或重启服务。" % ("存在待应用更新或核验" if needs_update else "当前部署无需更新"), flush=True)
+            if warnings:
+                print("部分镜像仅有缓存，无法确认全部为远端最新。", flush=True)
             return
         if not needs_update:
-            print("本体和全部配置镜像均为最新，无需重建或重启。")
+            print("当前代码与运行部署一致，无需重建或重启。", flush=True)
+            if warnings:
+                print("部分镜像使用缓存，未确认远端最新状态。", flush=True)
+            else:
+                print("全部配置镜像均已完成远端验证。", flush=True)
             return
         backup = self.backup(old_sha, containers, previous)
-        # Persist cleanup inventory before replacing containers, so failed upgrades are removable too.
+        self.remember_images(previous, [c["Image"] for c in containers])
         old_state = self.state()
-        history = set(old_state.get("managed_image_ids", [])) | set(previous.values()) | {c["Image"] for c in containers}
-        old_state.update({"root": str(self.root), "project": self.project, "managed_image_ids": sorted(history),
-                          "backup_dirs": sorted(set(old_state.get("backup_dirs", [])) | {str(backup)})})
-        self.state_file.write_text(json.dumps(old_state))
-        os.chmod(self.state_file, 0o600)
+        old_state["backup_dirs"] = sorted(set(old_state.get("backup_dirs", [])) | {str(backup)})
+        self.write_state(old_state)
         try:
-            if old_sha != target:
+            if source_changed:
                 self.git("merge", "--ff-only", target, capture=False)
             self.compose("config", "--quiet")
+            app_images = {name: running_by_service.get(name, {}).get("Image")
+                          for name, service in config["services"].items() if service.get("build")}
             if needs_build:
-                self.compose("build", "--pull", "--build-arg", "APP_VERSION=" + self.version(),
+                # Images were already checked; a second --pull would defeat the cached fallback.
+                self.compose("build", "--build-arg", "APP_VERSION=" + self.version(),
                              "--build-arg", "VCS_REF=" + target,
                              "--build-arg", "SHORTLINK_PROJECT=" + self.project, capture=False)
-            self.compose("up", "-d", "--no-build", "--remove-orphans", capture=False)
+                for name, service in config["services"].items():
+                    if service.get("build"):
+                        reference = self.normalized_ref(service.get("image") or self.project + "-" + name)
+                        image = self.image_id(reference, strict=True)
+                        if not image:
+                            raise LifecycleError("构建后缺少本地应用镜像：" + reference)
+                        app_images[name] = image
+                self.remember_images({}, app_images.values())
+            self.compose("up", "-d", "--no-build", "--pull", "never", "--remove-orphans", capture=False)
+            existing_unhealthy = [name for name in unhealthy_names if name in running_by_service]
+            if existing_unhealthy:
+                self.compose("up", "-d", "--no-build", "--pull", "never", "--force-recreate", "--no-deps", *existing_unhealthy, capture=False)
             self.wait_ready(config)
+            self.verify_deployment(config, images, target, app_images, state)
             self.save_state(config, images, bases)
         except (LifecycleError, OSError) as exc:
             raise LifecycleError("升级未完成：%s\n配置与数据卷未删除。旧提交：%s\n备份：%s\n不要自动降级数据库；恢复前检查迁移兼容性。" % (exc, old_sha, backup)) from exc
-        print("升级完成：Shortlink %s；备份：%s" % (self.version(), backup))
+        print("部署更新完成：Shortlink %s；构建提交 %s；备份：%s" % (self.version(), target[:12], backup), flush=True)
+        if warnings:
+            print("警告：部分镜像沿用本地缓存，远端最新状态仍未确认：" + ", ".join(warnings), flush=True)
 
     def validate_source_removal(self):
         protected = {Path("/"), Path.home().resolve(), Path("/tmp"), Path("/home"), Path("/media"), Path("/opt"), Path("/usr"), Path("/var"), Path("/srv")}
@@ -363,64 +561,151 @@ class Lifecycle:
             try:
                 config = self.configuration()
             except LifecycleError:
-                print("配置校验失败，将按已记录项目名和 Docker 标签查找资源。")
-        self.resolve_project(config)
-        state = self.state()
+                print("配置校验失败，将按已记录项目名和 Docker 标签查找资源。", flush=True)
+        state = self.state(tolerate_corrupt=True)
+        self.resolve_project(config, recorded_state=state)
+        containers = self.inspect_containers()
+        exact_directory = any((c.get("Config", {}).get("Labels") or {}).get("com.docker.compose.project.working_dir") == str(self.root) for c in containers)
+        if config is None and not state and not exact_directory and not self.explicit_project:
+            raise LifecycleError("无法证明资源归属；请核对后用 --project 显式指定，未删除任何资源")
         generated, backup_dirs = [], []
         if keep_source:
-            generated = [self.env_file, self.config_file, self.state_file, self.root / ".shortlink-operation.lock",
-                         self.root / ".shortlink-backups", self.root / "build", self.root / "server", self.root / "shortlink"]
+            # Keep the lock inode while the source directory survives; unlinking it breaks flock.
+            generated = [self.env_file, self.config_file, self.state_file,
+                         self.root / ".shortlink-backups", self.root / "build"]
+            for name in ("server", "shortlink"):
+                candidate = self.root / name
+                if candidate.is_file() or candidate.is_symlink():
+                    generated.append(candidate)
             generated += list(self.root.glob(".shortlink-upgrade-backup-*"))
-            backup_dirs = [Path(path) for path in state.get("backup_dirs", [])]
+            recorded_backups = state.get("backup_dirs", [])
+            if not isinstance(recorded_backups, list):
+                raise LifecycleError("备份路径清单无效，未执行删除")
+            for value in recorded_backups:
+                if not isinstance(value, str):
+                    raise LifecycleError("备份路径清单无效，未执行删除")
+                path = Path(os.path.abspath(value))
+                if not path.resolve().is_relative_to(self.root / ".shortlink-backups"):
+                    raise LifecycleError("备份清理路径必须位于 .shortlink-backups/ 内，拒绝删除源码目录")
+                backup_dirs.append(path)
             generated += backup_dirs
             generated = [Path(os.path.abspath(path)) for path in generated]
             if any(path == self.root or not path.parent.resolve().is_relative_to(self.root) for path in generated):
                 raise LifecycleError("拒绝删除安装目录外的生成文件")
-        containers = self.inspect_containers()
-        volumes = self.labelled_ids("volume")
-        networks = self.labelled_ids("network")
-        images = set(state.get("managed_image_ids", [])) | {c["Image"] for c in containers}
+
+        errors, retained = [], []
+
+        def attempt(label, operation):
+            try:
+                return operation()
+            except (LifecycleError, OSError, ValueError, KeyError) as exc:
+                message = label + ": " + str(exc)
+                errors.append(message)
+                print("警告：" + message + "；继续清理其他资源。", flush=True)
+                return None
+
+        excluded = {}
+        candidates = {}
+
+        def resource_details(kind, identity):
+            details = json.loads(self.docker(kind, "inspect", identity).stdout)
+            if not isinstance(details, list) or len(details) != 1 or not isinstance(details[0], dict):
+                raise LifecycleError("Docker 返回的资源检查结果无效")
+            return details[0]
+
+        for kind, field in (("volume", "volumes"), ("network", "networks")):
+            protected = self.external_resources(config, field, self.project)
+            prior = state.get("external_" + field, [])
+            if isinstance(prior, list):
+                protected.update(value for value in prior if isinstance(value, str))
+            excluded[kind], candidates[kind] = set(), []
+            for identity in self.labelled_ids(kind):
+                resource = attempt("核实 %s %s" % (kind, identity), lambda k=kind, i=identity: resource_details(k, i))
+                if resource is None:
+                    excluded[kind].add(identity)
+                    continue
+                if resource.get("Name", identity) in protected or identity in protected:
+                    excluded[kind].add(identity)
+                    retained.append(kind + "（external）: " + resource.get("Name", identity))
+                elif (resource.get("Labels") or {}).get("com.docker.compose.project") != self.project:
+                    excluded[kind].add(identity)
+                    retained.append(kind + "（归属不匹配）: " + identity)
+                else:
+                    candidates[kind].append(identity)
+
+        images = self.image_ids(state.get("managed_image_ids", [])) | {c["Image"] for c in containers}
+        owned_refs = {}
+        recorded_refs = state.get("managed_image_refs", {})
+        if isinstance(recorded_refs, dict):
+            for reference, image in recorded_refs.items():
+                if isinstance(reference, str) and isinstance(image, str) and image in self.image_ids([image]):
+                    owned_refs[self.normalized_ref(reference)] = image
+        references = set()
         if config:
             runtime, bases = self.image_references(config)
-            images.update(self.image_id(ref) for ref in runtime | bases)
+            references.update(runtime | bases)
+            for name, service in config["services"].items():
+                if service.get("build"):
+                    references.add(service.get("image") or self.project + "-" + name)
+                    references.add(self.project + "_" + name)  # Compose v1 compatibility.
         elif (self.root / "Dockerfile").is_file():
-            images.update(self.image_id(ref) for ref in self.build_images((self.root / "Dockerfile").read_text()))
+            references.update(self.build_images((self.root / "Dockerfile").read_text()))
+        for container in containers:
+            reference = container.get("Config", {}).get("Image")
+            if reference:
+                references.add(reference)
+        for reference in references:
+            image = attempt("核实镜像 " + reference, lambda r=reference: self.image_id(r, strict=True))
+            if image:
+                images.add(image)
+                owned_refs[self.normalized_ref(reference)] = image
         images.update(self.docker("image", "ls", "--filter", "label=io.shortlink.project=" + self.project, "-q", "--no-trunc").stdout.split())
         images.discard("")
         print("卸载项目：", self.project)
         print("安装目录：", self.root)
-        print("容器 %d；项目数据卷 %d；网络 %d；候选镜像 %d" % (len(containers), len(volumes), len(networks), len(images)))
-        print("将永久删除短链、数据库、Redis/Cap 数据、密钥、配置和升级备份。")
-        print("源码目录" + ("保留；仅删除生成的配置、备份和构建文件。" if keep_source else "也会一并删除（包括其中的本地文件）。"))
-        print("Docker 引擎、其他项目资源、仍被其他容器使用的镜像及共享构建缓存保留。", flush=True)
-        if not yes:
-            if input("确认请输入 UNINSTALL " + self.project + "：").strip() != "UNINSTALL " + self.project:
-                print("已取消，未删除任何资源。")
+        print("容器 %d；项目数据卷 %d；网络 %d；候选镜像 %d" % (len(containers), len(candidates["volume"]), len(candidates["network"]), len(images)))
+        print("将永久删除项目数据、密钥、配置和升级备份。")
+        print("源码目录" + ("保留；保留一个空锁文件以继续防止并发。" if keep_source else "也会一并删除（包括其中的本地文件）。"))
+        print("external 资源、无关镜像标签、其他项目资源和共享构建缓存保留。", flush=True)
+        if not yes and input("确认请输入 UNINSTALL " + self.project + "：").strip() != "UNINSTALL " + self.project:
+            print("已取消，未删除任何资源。")
+            return
+        for container in containers:
+            identity = container["Id"]
+            attempt("删除容器 " + identity, lambda i=identity: self.docker("container", "rm", "--force", "--volumes", i, capture=False))
+        for kind in ("volume", "network"):
+            for identity in candidates[kind]:
+                attempt("删除 %s %s" % (kind, identity), lambda k=kind, i=identity: self.docker(k, "rm", i, capture=False))
+
+        def remove_image(image):
+            if not self.image_id(image, strict=True):
                 return
-        if containers:
-            self.docker("container", "rm", "--force", "--volumes", *[c["Id"] for c in containers], capture=False)
-        for volume in volumes:
-            # Docker refuses volumes still used by another container; no --force.
-            self.docker("volume", "rm", volume, capture=False)
-        for network in networks:
-            self.docker("network", "rm", network, capture=False)
-        retained = []
-        for image in sorted(images):
-            if not self.image_id(image):
-                continue
             users = self.docker("ps", "-a", "--filter", "ancestor=" + image, "-q").stdout.split()
             if users:
-                retained.append(image)
-                continue
-            # Remove all aliases for this content ID, without ever forcing removal.
+                retained.append("镜像（其他容器仍在使用）: " + image)
+                return
             details = json.loads(self.docker("image", "inspect", image).stdout)[0]
-            for reference in details.get("RepoTags") or []:
-                if reference != "<none>:<none>":
-                    self.docker("image", "rm", reference, capture=False)
-            if self.image_id(image):
+            tags = [tag for tag in details.get("RepoTags") or [] if tag != "<none>:<none>"]
+            unrelated = [tag for tag in tags if owned_refs.get(self.normalized_ref(tag)) != image]
+            for reference in tags:
+                if reference not in unrelated:
+                    attempt("删除项目镜像标签 " + reference, lambda r=reference: self.docker("image", "rm", r, capture=False))
+            if unrelated:
+                retained.append("镜像无关别名: " + ", ".join(unrelated))
+                return
+            if self.image_id(image, strict=True):
                 self.docker("image", "rm", image, capture=False)
-        if self.labelled_ids("container") or self.labelled_ids("volume") or self.labelled_ids("network"):
-            raise LifecycleError("仍有项目 Docker 资源未删除；保留配置和目录，请排查后重试")
+
+        for image in sorted(images):
+            attempt("清理镜像 " + image, lambda i=image: remove_image(i))
+        for kind in ("container", "volume", "network"):
+            remaining = attempt("复查 " + kind, lambda k=kind: self.labelled_ids(k))
+            if remaining:
+                remaining = sorted(set(remaining) - excluded.get(kind, set()))
+                if remaining:
+                    errors.append("残留 %s: %s" % (kind, ", ".join(remaining)))
+        if errors:
+            raise LifecycleError("卸载未完成，已继续处理其他资源；保留配置、清单和目录以便重试：\n" + "\n".join(errors))
         if keep_source:
             for path in generated:
                 if path.is_symlink() or path.is_file():
@@ -429,14 +714,15 @@ class Lifecycle:
                     shutil.rmtree(path)
             for path in backup_dirs:
                 try:
-                    path.parent.rmdir()  # Only remove an empty backup parent, never unrelated files.
+                    if path.parent != self.root:
+                        path.parent.rmdir()
                 except OSError:
                     pass
         else:
             shutil.rmtree(self.root)
-        print("卸载完成；本项目容器、数据卷、网络和生成文件已清理。")
+        print("卸载完成；可归属本项目的资源和生成文件已清理。")
         if retained:
-            print("因仍被其他容器使用而保留的共享镜像：" + ", ".join(retained))
+            print("按保护规则保留：\n" + "\n".join(retained))
 
 
 @contextlib.contextmanager
