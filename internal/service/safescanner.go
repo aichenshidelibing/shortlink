@@ -80,8 +80,8 @@ func (s *SafeScanner) ScanURL(rawURL string) *ScanResult {
 
 	host := strings.ToLower(parsed.Hostname())
 
-	// 1. IP-based URL (always suspicious for shortlinks)
-	if ipURLPattern.MatchString(rawURL) {
+	// 1. IP-based URL (always suspicious for shortlinks, covers both IPv4 and IPv6)
+	if ipURLPattern.MatchString(rawURL) || net.ParseIP(host) != nil {
 		result.Safe = false
 		result.Risks = append(result.Risks, "ip_based_url")
 		result.Score += 40
@@ -137,7 +137,7 @@ func (s *SafeScanner) ScanURL(rawURL string) *ScanResult {
 	// 7. DNS lookup (safe — just resolves, no connection to target server)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
 	if err != nil {
 		// Domain doesn't resolve — might be brand new (phishing) or fake
 		result.Risks = append(result.Risks, "domain_not_resolving")

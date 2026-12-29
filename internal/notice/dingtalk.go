@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -51,7 +52,7 @@ func (d *DingtalkNotifier) Send(ctx context.Context, message string) error {
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := noticeHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -70,5 +71,5 @@ func (d *DingtalkNotifier) genSign(timestamp int64) string {
 	str := fmt.Sprintf("%d\n%s", timestamp, d.secret)
 	h := hmac.New(sha256.New, []byte(d.secret))
 	h.Write([]byte(str))
-	return base64.URLEncoding.EncodeToString(h.Sum(nil))
+	return url.QueryEscape(base64.StdEncoding.EncodeToString(h.Sum(nil)))
 }

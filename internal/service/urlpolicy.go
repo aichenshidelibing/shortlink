@@ -59,11 +59,15 @@ func NormalizeDestinationURL(raw string, allowPrivate bool) (*NormalizedURL, err
 	if host == "" {
 		return nil, fmt.Errorf("url host is required")
 	}
-	asciiHost, err := idna.Lookup.ToASCII(host)
-	if err != nil {
-		return nil, fmt.Errorf("invalid domain name")
+	asciiHost := host
+	if net.ParseIP(host) == nil {
+		var err error
+		asciiHost, err = idna.Lookup.ToASCII(host)
+		if err != nil {
+			return nil, fmt.Errorf("invalid domain name")
+		}
+		asciiHost = strings.ToLower(strings.TrimSuffix(asciiHost, "."))
 	}
-	asciiHost = strings.ToLower(strings.TrimSuffix(asciiHost, "."))
 	if !allowPrivate && isLocalHostname(asciiHost) {
 		return nil, fmt.Errorf("private or local host destinations are not allowed")
 	}
@@ -82,6 +86,8 @@ func NormalizeDestinationURL(raw string, allowPrivate bool) (*NormalizedURL, err
 	hostport := asciiHost
 	if port != "" && !((scheme == "https" && port == "443") || (scheme == "http" && port == "80")) {
 		hostport = net.JoinHostPort(asciiHost, port)
+	} else if strings.Contains(asciiHost, ":") {
+		hostport = "[" + asciiHost + "]"
 	}
 	u.Scheme = scheme
 	u.Host = hostport

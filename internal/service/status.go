@@ -196,9 +196,16 @@ func buildAvailabilityBars(since, now time.Time, samples []model.AvailabilitySam
 	for i := range bars {
 		bucketStart := since.Add(time.Duration(i) * bucket)
 		bucketEnd := bucketStart.Add(bucket)
+		if i == barCount-1 {
+			bucketEnd = now
+		}
 		bucketSamples := make([]model.AvailabilitySample, 0)
 		for _, sample := range samples {
-			if !sample.CheckedAt.Before(bucketStart) && sample.CheckedAt.Before(bucketEnd) {
+			if i == barCount-1 {
+				if !sample.CheckedAt.Before(bucketStart) && !sample.CheckedAt.After(bucketEnd) {
+					bucketSamples = append(bucketSamples, sample)
+				}
+			} else if !sample.CheckedAt.Before(bucketStart) && sample.CheckedAt.Before(bucketEnd) {
 				bucketSamples = append(bucketSamples, sample)
 			}
 		}

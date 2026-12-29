@@ -25,10 +25,12 @@ type publicMessage struct {
 }
 
 type dynamicSettings struct {
-	SettingsLoaded    bool `json:"-"`
-	QRShowDirectSet   bool `json:"-"`
-	TTLAllowNeverSet  bool `json:"-"`
-	CaptchaEnabledSet bool `json:"-"`
+	SettingsLoaded             bool `json:"-"`
+	QRShowDirectSet            bool `json:"-"`
+	TTLAllowNeverSet           bool `json:"-"`
+	CaptchaEnabledSet          bool `json:"-"`
+	BGEnabledSet               bool `json:"-"`
+	RiskInterstitialEnabledSet bool `json:"-"`
 
 	CFEnabled                 bool            `json:"cf_enabled"`
 	CFSiteKey                 string          `json:"cf_site_key"`
@@ -105,6 +107,8 @@ func (h *PublicHandler) loadDynamicSettings() *dynamicSettings {
 		_, ds.QRShowDirectSet = raw["qr_show_direct"]
 		_, ds.TTLAllowNeverSet = raw["ttl_allow_never"]
 		_, ds.CaptchaEnabledSet = raw["captcha_enabled"]
+		_, ds.BGEnabledSet = raw["bg_enabled"]
+		_, ds.RiskInterstitialEnabledSet = raw["risk_interstitial_enabled"]
 	}
 	_ = json.Unmarshal([]byte(plain), ds)
 	return ds
@@ -160,10 +164,10 @@ func (h *PublicHandler) checkWordFilterTexts(c *gin.Context, texts ...string) *p
 		case 1:
 			return &policyError{status: http.StatusBadRequest, message: "content contains prohibited words"}
 		case 2:
-			h.banSvc.BanIP(c.Request.Context(), c.ClientIP(), "word_medium", 1*60*60)
+			_ = h.banSvc.BanIP(c.Request.Context(), c.ClientIP(), "word_medium", 1*time.Hour)
 			return &policyError{status: http.StatusForbidden, message: "content violates policy, IP temporarily banned"}
 		case 3:
-			h.banSvc.BanIP(c.Request.Context(), c.ClientIP(), "word_heavy", 24*60*60)
+			_ = h.banSvc.BanIP(c.Request.Context(), c.ClientIP(), "word_heavy", 24*time.Hour)
 			return &policyError{status: http.StatusForbidden, message: "severe violation, IP banned"}
 		default:
 			return &policyError{status: http.StatusBadRequest, message: "content contains prohibited words: " + match}
@@ -366,7 +370,10 @@ func (h *PublicHandler) evaluateDestinationPolicy(c *gin.Context, rawURL string,
 	if ds == nil {
 		ds = &dynamicSettings{}
 	}
-	interstitialEnabled := ds.RiskInterstitialEnabled || (ds.RiskInterstitialThreshold == 0 && ds.RiskBlockThreshold == 0 && ds.DomainAllowlist == "" && ds.DomainBlocklist == "")
+	interstitialEnabled := ds.RiskInterstitialEnabled
+	if !ds.RiskInterstitialEnabledSet {
+		interstitialEnabled = ds.RiskInterstitialEnabled || (ds.RiskInterstitialThreshold == 0 && ds.RiskBlockThreshold == 0 && ds.DomainAllowlist == "" && ds.DomainBlocklist == "")
+	}
 	decision := service.EvaluateDomainPolicy(normalized.Host, scan, service.DomainPolicyConfig{
 		Allowlist:           ds.DomainAllowlist,
 		Blocklist:           ds.DomainBlocklist,
@@ -613,11 +620,20 @@ func (h *PublicHandler) GetConfig(c *gin.Context) {
 			captchaCfg.Cap.SecretKey = ""
 		}
 		if ds.BGURL != "" {
-			// A configured URL should visibly take effect even if an older admin UI
-			// did not persist bg_enabled=true. Clearing the URL disables it.
-			bgEnabled = true
+			if ds.BGEnabledSet {
+				bgEnabled = ds.BGEnabled
+			} else {
+				// A configured URL should visibly take effect even if an older admin UI
+				// did not persist bg_enabled=true. Clearing the URL disables it.
+				bgEnabled = true
+			}
 			bgURL = ds.BGURL
-			bgType = ds.BGType
+			if strings.TrimSpace(ds.BGType) != "" {
+				bgType = ds.BGType
+			}
+		} else if ds.BGEnabledSet && !ds.BGEnabled {
+			bgEnabled = false
+			bgURL = ""
 		}
 		faviconURL = ds.FaviconURL
 		ttlPolicyCfg = normalizeTTLPolicy(ds)
@@ -814,7 +830,120 @@ func (h *PublicHandler) BatchCreateLinks(c *gin.Context) {
 // ── User-managed links ──
 
 func (h *PublicHandler) ManagePage(c *gin.Context) {
-	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(`<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>管理短链</title><style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans SC',sans-serif;background:#eef4ff;color:#152033;min-height:100vh;display:flex;align-items:center;justify-content:center;margin:0}.card{width:min(520px,92vw);background:#fff;border-radius:24px;padding:30px;box-shadow:0 24px 70px rgba(28,59,118,.16)}h1{margin:0 0 8px}.sub{color:#64748b;margin-bottom:22px}.fld{margin:12px 0}.fld label{display:block;font-size:12px;font-weight:800;color:#52627a;margin-bottom:6px}.fld input{width:100%;box-sizing:border-box;padding:13px 14px;border:1px solid #dbe6f5;border-radius:14px;font-size:14px}.row{display:flex;gap:10px;margin-top:18px}.btn{flex:1;border:0;border-radius:14px;padding:13px;background:#3157ff;color:#fff;font-weight:900;cursor:pointer}.btn.danger{background:#dd3b4a}.msg{margin-top:12px;font-size:13px;color:#dd3b4a}.ok{color:#16a36a}</style></head><body><div class="card"><h1>管理短链</h1><div class="sub">使用创建时返回的管理链接编辑或删除短链。</div><div class="fld"><label>短码</label><input id="code"></div><div class="fld"><label>编辑令牌</label><input id="token"></div><div class="fld"><label>新目标链接</label><input id="url" placeholder="https://example.com"></div><div class="fld"><label>访问密码（留空不修改）</label><input id="password" type="password"></div><div class="fld"><label>二维码文字</label><input id="qr_text" maxlength="120"></div><div class="row"><button class="btn" onclick="save()">保存修改</button><button class="btn danger" onclick="delLink()">删除短链</button></div><div class="msg" id="msg"></div></div><script>const q=new URLSearchParams(location.search);code.value=q.get('code')||'';token.value=q.get('token')||'';async function save(){msg.textContent='';const body={edit_token:token.value,url:url.value,password:password.value,qr_text:qr_text.value};const r=await fetch('/api/links/'+encodeURIComponent(code.value)+'/manage',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();msg.className='msg '+(r.ok?'ok':'');msg.textContent=r.ok?'已保存':(d.error||'保存失败')}async function delLink(){if(!confirm('确认删除此短链？'))return;const r=await fetch('/api/links/'+encodeURIComponent(code.value)+'/manage',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({edit_token:token.value})});const d=await r.json();msg.className='msg '+(r.ok?'ok':'');msg.textContent=r.ok?'已删除':(d.error||'删除失败')}</script></body></html>`))
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(`<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><meta name="robots" content="noindex"><title>管理短链 — Shortlink</title><style>
+:root{color-scheme:light dark;--bg:#f6f7f9;--surface:#ffffff;--surface2:#f1f4f8;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--accent:#2563eb;--accent-soft:rgba(37,99,235,.10);--danger:#dc2626;--danger-soft:rgba(220,38,38,.10);--ok:#059669;--shadow:0 20px 50px -20px rgba(15,23,42,.18)}
+@media(prefers-color-scheme:dark){:root{--bg:#090d16;--surface:#111827;--surface2:#0b1220;--ink:#f8fafc;--muted:#94a3b8;--line:#1f2937;--accent:#60a5fa;--accent-soft:rgba(96,165,250,.14);--danger:#f87171;--danger-soft:rgba(248,113,113,.14);--ok:#34d399;--shadow:0 24px 60px -20px rgba(0,0,0,.6)}}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans SC',sans-serif;background:var(--bg);color:var(--ink);min-height:100vh;display:grid;place-items:center;padding:24px;-webkit-font-smoothing:antialiased}
+.shell{width:min(540px,100%);background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:32px;box-shadow:var(--shadow)}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:22px}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink);font-weight:800;font-size:15px}
+.mark{width:32px;height:32px;border-radius:9px;background:var(--ink);color:var(--surface);display:grid;place-items:center;font-weight:900;font-size:14px}
+.back{font-size:13px;color:var(--muted);text-decoration:none;font-weight:600}.back:hover{color:var(--ink)}
+h1{font-size:22px;font-weight:800;letter-spacing:-.02em;margin-bottom:6px}
+.sub{color:var(--muted);font-size:13px;line-height:1.6;margin-bottom:22px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.fld{margin-bottom:14px}
+.fld label{display:block;font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px}
+.fld input{width:100%;padding:11px 13px;border:1px solid var(--line);border-radius:11px;background:var(--surface2);color:var(--ink);font-size:14px;outline:none;transition:border-color .15s,box-shadow .15s}
+.fld input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);background:var(--surface)}
+.checks{display:flex;gap:18px;flex-wrap:wrap;margin:10px 0 18px}
+.chk{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);cursor:pointer;user-select:none}
+.chk input{width:16px;height:16px;accent-color:var(--accent)}
+.meta{display:none;margin-bottom:16px;padding:12px 14px;border-radius:12px;background:var(--surface2);border:1px solid var(--line);font-size:12px;color:var(--muted);line-height:1.7}
+.meta.on{display:block}
+.row{display:flex;gap:10px;margin-top:8px;flex-wrap:wrap}
+.btn{flex:1;min-width:120px;border:1px solid transparent;border-radius:11px;padding:11px 14px;font-size:14px;font-weight:700;cursor:pointer;transition:opacity .15s,transform .15s}
+.btn:hover{opacity:.92}.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn-primary{background:var(--accent);color:#fff}
+.btn-ghost{background:var(--surface2);color:var(--ink);border-color:var(--line)}
+.btn-danger{background:var(--danger-soft);color:var(--danger);border-color:transparent}
+.msg{margin-top:14px;font-size:13px;font-weight:600;min-height:20px;color:var(--danger)}
+.msg.ok{color:var(--ok)}
+@media(max-width:520px){.shell{padding:24px 20px}.grid{grid-template-columns:1fr}}
+</style></head><body><main class="shell">
+<div class="top"><a class="brand" href="/"><span class="mark">S</span>Shortlink</a><a class="back" href="/">← 返回首页</a></div>
+<h1>管理短链</h1>
+<p class="sub">使用创建时返回的管理链接查看、编辑或删除短链。</p>
+<div class="grid">
+  <div class="fld"><label for="code">短码</label><input id="code" autocomplete="off"></div>
+  <div class="fld"><label for="token">编辑令牌</label><input id="token" autocomplete="off"></div>
+</div>
+<div class="meta" id="meta"></div>
+<div class="fld"><label for="url">目标链接</label><input id="url" type="url" placeholder="https://example.com"></div>
+<div class="grid">
+  <div class="fld"><label for="password">新访问密码（留空不修改）</label><input id="password" type="password" autocomplete="new-password"></div>
+  <div class="fld"><label for="qr_text">二维码文字</label><input id="qr_text" maxlength="120" placeholder="可选"></div>
+</div>
+<div class="checks">
+  <label class="chk"><input type="checkbox" id="clear_pw"> 清除访问密码</label>
+  <label class="chk"><input type="checkbox" id="is_once"> 一次性链接</label>
+</div>
+<div class="row">
+  <button class="btn btn-ghost" type="button" id="loadBtn">加载信息</button>
+  <button class="btn btn-primary" type="button" id="saveBtn">保存修改</button>
+  <button class="btn btn-danger" type="button" id="delBtn">删除短链</button>
+</div>
+<div class="msg" id="msg"></div>
+</main><script>
+const $ = id => document.getElementById(id);
+const q = new URLSearchParams(location.search);
+$('code').value = q.get('code') || '';
+$('token').value = q.get('token') || '';
+async function parseJSON(r){try{return await r.json()}catch(_){return {}}}
+function setMsg(text, ok){const m=$('msg');m.className='msg'+(ok?' ok':'');m.textContent=text}
+async function loadInfo(){
+  const code=$('code').value.trim(), token=$('token').value.trim();
+  if(!code||!token){setMsg('请填写短码和编辑令牌');return}
+  setMsg('');
+  try{
+    const r=await fetch('/api/links/'+encodeURIComponent(code)+'/manage?token='+encodeURIComponent(token));
+    const d=await parseJSON(r);
+    if(!r.ok){$('meta').classList.remove('on');setMsg(d.error||'加载失败');return}
+    const info=d.data||{};
+    $('url').value=info.url||'';
+    $('qr_text').value=info.qr_text||'';
+    $('is_once').checked=!!info.is_once;
+    $('clear_pw').checked=false;
+    const exp=info.expires_at?new Date(info.expires_at).toLocaleString():'永不过期';
+    $('meta').textContent='当前状态：'+(info.has_password?'已设密码':'无密码')+' · '+(info.is_once?'一次性':'可重复访问')+' · 有效期：'+exp;
+    $('meta').classList.add('on');
+    setMsg('已加载短链信息', true);
+  }catch(_){setMsg('网络错误，请重试')}
+}
+async function save(){
+  const code=$('code').value.trim(), token=$('token').value.trim();
+  if(!code||!token){setMsg('请填写短码和编辑令牌');return}
+  setMsg('');
+  const body={edit_token:token,url:$('url').value.trim(),password:$('password').value,clear_password:$('clear_pw').checked,is_once:$('is_once').checked};
+  const qrVal=$('qr_text').value.trim();
+  if(qrVal!=='')body.qr_text=qrVal;
+  try{
+    const r=await fetch('/api/links/'+encodeURIComponent(code)+'/manage',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const d=await parseJSON(r);
+    if(!r.ok){setMsg(d.error||'保存失败');return}
+    $('password').value='';$('clear_pw').checked=false;
+    setMsg('修改已保存', true);
+    loadInfo();
+  }catch(_){setMsg('网络错误，请重试')}
+}
+async function delLink(){
+  const code=$('code').value.trim(), token=$('token').value.trim();
+  if(!code||!token){setMsg('请填写短码和编辑令牌');return}
+  if(!confirm('确认删除短链 '+code+'？此操作不可撤销。'))return;
+  try{
+    const r=await fetch('/api/links/'+encodeURIComponent(code)+'/manage',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({edit_token:token})});
+    const d=await parseJSON(r);
+    if(!r.ok){setMsg(d.error||'删除失败');return}
+    $('meta').classList.remove('on');
+    setMsg('短链已删除', true);
+  }catch(_){setMsg('网络错误，请重试')}
+}
+$('loadBtn').addEventListener('click', loadInfo);
+$('saveBtn').addEventListener('click', save);
+$('delBtn').addEventListener('click', delLink);
+if($('code').value && $('token').value) loadInfo();
+</script></body></html>`))
 }
 
 func (h *PublicHandler) GetManagedLink(c *gin.Context) {
@@ -971,12 +1100,14 @@ func (h *PublicHandler) SubmitReport(c *gin.Context) {
 func (h *PublicHandler) handleWordFilter(c *gin.Context, level int, match string) {
 	switch level {
 	case 1:
-		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "content contains prohibited words"})
+		Error(c, http.StatusBadRequest, "content contains prohibited words")
 	case 2:
-		h.banSvc.BanIP(c.Request.Context(), c.ClientIP(), "word_medium", 1*60*60)
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "content violates policy, IP temporarily banned"})
+		_ = h.banSvc.BanIP(c.Request.Context(), c.ClientIP(), "word_medium", 1*time.Hour)
+		Error(c, http.StatusForbidden, "content violates policy, IP temporarily banned")
 	case 3:
-		h.banSvc.BanIP(c.Request.Context(), c.ClientIP(), "word_heavy", 24*60*60)
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "severe violation, IP banned"})
+		_ = h.banSvc.BanIP(c.Request.Context(), c.ClientIP(), "word_heavy", 24*time.Hour)
+		Error(c, http.StatusForbidden, "severe violation, IP banned")
+	default:
+		Error(c, http.StatusBadRequest, "content contains prohibited words: "+match)
 	}
 }

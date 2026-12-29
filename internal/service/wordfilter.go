@@ -31,7 +31,13 @@ func (s *WordFilterService) Reload(ctx context.Context) error {
 	words := make(map[string]int)
 	for _, r := range rules {
 		if r.Enabled {
-			words[r.Word] = r.Level
+			norm := filter.NormalizeText(strings.TrimSpace(r.Word))
+			if norm == "" {
+				continue
+			}
+			if prev, ok := words[norm]; !ok || r.Level > prev {
+				words[norm] = r.Level
+			}
 		}
 	}
 
@@ -47,7 +53,7 @@ func (s *WordFilterService) Reload(ctx context.Context) error {
 			if w.IsRegex {
 				regex = append(regex, w.Pattern)
 			} else {
-				exact = append(exact, w.Pattern)
+				exact = append(exact, filter.NormalizeText(strings.TrimSpace(w.Pattern)))
 			}
 		}
 	}
@@ -105,7 +111,7 @@ func (s *WordFilterService) SeedFromFile(ctx context.Context, filePath string, d
 
 		// Batch insert every 500 words
 		if len(batch) >= 500 {
-			if err := s.repo.BatchCreate(ctx, batch); err != nil {
+			if err := s.repo.BatchCreate(ctx, batch); err != nil && s.log != nil {
 				s.log.Warn("seed words batch failed", zap.Error(err))
 			}
 			batch = nil
@@ -114,7 +120,7 @@ func (s *WordFilterService) SeedFromFile(ctx context.Context, filePath string, d
 
 	// Final batch
 	if len(batch) > 0 {
-		if err := s.repo.BatchCreate(ctx, batch); err != nil {
+		if err := s.repo.BatchCreate(ctx, batch); err != nil && s.log != nil {
 			s.log.Warn("seed words final batch failed", zap.Error(err))
 		}
 	}
@@ -124,9 +130,11 @@ func (s *WordFilterService) SeedFromFile(ctx context.Context, filePath string, d
 	}
 
 	// Reload DFA with new words
-	s.Reload(ctx)
+	_ = s.Reload(ctx)
 
-	s.log.Info("seeded words from file", zap.Int("new", count), zap.String("file", filePath))
+	if s.log != nil {
+		s.log.Info("seeded words from file", zap.Int("new", count), zap.String("file", filePath))
+	}
 	return count, nil
 }
 

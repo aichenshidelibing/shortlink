@@ -3,6 +3,7 @@ package notice
 import (
 	"context"
 	"fmt"
+	"mime"
 	"net/smtp"
 	"strings"
 )
@@ -25,20 +26,37 @@ func NewEmailNotifier(host, port, username, password, from, to string) *EmailNot
 
 func (e *EmailNotifier) Name() string { return "email" }
 
+func sanitizeHeaderValue(v string) string {
+	v = strings.ReplaceAll(v, "\r", "")
+	v = strings.ReplaceAll(v, "\n", "")
+	return strings.TrimSpace(v)
+}
+
 func (e *EmailNotifier) Send(_ context.Context, message string) error {
 	addr := e.host + ":" + e.port
-	auth := smtp.PlainAuth("", e.username, e.password, e.host)
-
-	recipients := strings.Split(e.to, ",")
-	for i := range recipients {
-		recipients[i] = strings.TrimSpace(recipients[i])
+	var auth smtp.Auth
+	if e.username != "" || e.password != "" {
+		auth = smtp.PlainAuth("", e.username, e.password, e.host)
 	}
 
-	subject := "【Shortlink】系统通知"
-	body := fmt.Sprintf("To: %s\r\nFrom: %s\r\nSubject: %s\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s",
-		strings.Join(recipients, ","), e.from, subject, message)
+	rawRecipients := strings.Split(e.to, ",")
+	recipients := make([]string, 0, len(rawRecipients))
+	for _, r := range rawRecipients {
+		cleaned := sanitizeHeaderValue(r)
+		if cleaned != "" {
+			recipients = append(recipients, cleaned)
+		}
+	}
+	if len(recipients) == 0 {
+		return fmt.Errorf("email send: no recipients configured")
+	}
 
-	if err := smtp.SendMail(addr, auth, e.from, recipients, []byte(body)); err != nil {
+	from := sanitizeHeaderValue(e.from)
+	subject := mime.BEncoding.Encode("UTF-8", "【Shortlink】系统通知")
+	body := fmt.Sprintf("To: %s\r\nFrom: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s",
+		strings.Join(recipients, ", "), from, subject, message)
+
+	if err := smtp.SendMail(addr, auth, from, recipients, []byte(body)); err != nil {
 		return fmt.Errorf("email send: %w", err)
 	}
 	return nil

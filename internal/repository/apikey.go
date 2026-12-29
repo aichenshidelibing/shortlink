@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"shortlink/internal/model"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -54,5 +55,5 @@ func (r *APIKeyRepository) Revoke(ctx context.Context, id uint64) error {
 }
 
 func (r *APIKeyRepository) UpdateLastUsed(ctx context.Context, id uint64) error {
-	return r.db.WithContext(ctx).Model(&model.APIKey{}).Where("id = ?", id).UpdateColumn("last_used_at", gorm.Expr("NOW()")).Error
+	return r.db.WithContext(ctx).Model(&model.APIKey{}).Where("id = ?", id).UpdateColumn("last_used_at", time.Now()).Error
 }

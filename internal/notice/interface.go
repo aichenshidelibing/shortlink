@@ -1,6 +1,12 @@
 package notice
 
-import "context"
+import (
+	"context"
+	"net/http"
+	"time"
+)
+
+var noticeHTTPClient = &http.Client{Timeout: 10 * time.Second}
 
 type Notifier interface {
 	Name() string

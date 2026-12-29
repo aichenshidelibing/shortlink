@@ -43,6 +43,9 @@ services:
       - CAP_ADMIN_KEY=${CAP_ADMIN_KEY:-}
       - CAP_HTTP_PORT=${CAP_HTTP_PORT:-3000}
       - CAP_INTERNAL_URL=${CAP_INTERNAL_URL:-http://cap:3000}
+      - CF_ENABLED=${CF_ENABLED:-false}
+      - CF_SITE_KEY=${CF_SITE_KEY:-}
+      - CF_SECRET_KEY=${CF_SECRET_KEY:-}
       - FEISHU_ENABLED=${FEISHU_ENABLED:-false}
       - FEISHU_WEBHOOK=${FEISHU_WEBHOOK:-}
       - FEISHU_SECRET=${FEISHU_SECRET:-}
@@ -75,7 +78,7 @@ services:
       mysql:
         condition: service_healthy
       redis:
-        condition: service_started
+        condition: service_healthy
       cap:
         condition: service_started
     restart: unless-stopped

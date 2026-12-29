@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -14,8 +16,10 @@ import (
 
 // ModerationService wraps optional AI moderation.
 type ModerationService struct {
+	mu        sync.RWMutex
 	openAIKey string
 	enabled   bool
+	endpoint  string
 	client    *http.Client
 	log       *zap.Logger
 }
@@ -28,20 +32,25 @@ type ModerationConfig struct {
 
 func NewModerationService(cfg *ModerationConfig, log *zap.Logger) *ModerationService {
 	s := &ModerationService{
-		enabled: cfg.Enabled && cfg.OpenAIKey != "",
-		client:  &http.Client{Timeout: 10 * time.Second},
-		log:     log,
+		endpoint: "https://api.openai.com/v1/moderations",
+		client:   &http.Client{Timeout: 10 * time.Second},
+		log:      log,
 	}
-	if s.enabled {
-		s.openAIKey = cfg.OpenAIKey
+	if cfg != nil {
+		s.ReloadConfig(cfg)
 	}
 	return s
 }
 
 // ReloadConfig updates moderation settings at runtime.
 func (s *ModerationService) ReloadConfig(cfg *ModerationConfig) {
-	s.enabled = cfg.Enabled && cfg.OpenAIKey != ""
-	s.openAIKey = cfg.OpenAIKey
+	if cfg == nil {
+		return
+	}
+	s.mu.Lock()
+	s.enabled = cfg.Enabled && strings.TrimSpace(cfg.OpenAIKey) != ""
+	s.openAIKey = strings.TrimSpace(cfg.OpenAIKey)
+	s.mu.Unlock()
 }
 
 type moderationReq struct {
@@ -49,54 +58,83 @@ type moderationReq struct {
 	Model string `json:"model,omitempty"`
 }
 
-type moderationCategory struct {
-	Category string  `json:"category"`
-	Score    float64 `json:"score"`
-}
-
 type moderationResp struct {
 	Results []struct {
-		Flagged    bool               `json:"flagged"`
-		Categories []moderationCategory `json:"categories"`
+		Flagged        bool               `json:"flagged"`
+		Categories     map[string]bool    `json:"categories"`
+		CategoryScores map[string]float64 `json:"category_scores"`
 	} `json:"results"`
 }
 
 // CheckURL sends a URL to OpenAI moderation and returns whether it's flagged.
 // Returns: (flagged bool, reason string)
-func (s *ModerationService) CheckURL(ctx context.Context, url string) (bool, string) {
-	if !s.enabled {
+func (s *ModerationService) CheckURL(ctx context.Context, input string) (bool, string) {
+	if s == nil {
+		return false, ""
+	}
+	s.mu.RLock()
+	enabled := s.enabled
+	apiKey := s.openAIKey
+	endpoint := s.endpoint
+	s.mu.RUnlock()
+
+	if !enabled || apiKey == "" {
 		return false, ""
 	}
 
-	reqBody := moderationReq{Input: url}
+	reqBody := moderationReq{Input: input}
 	body, _ := json.Marshal(reqBody)
 
-	req, err := http.NewRequestWithContext(ctx, "POST", "https://api.openai.com/v1/moderations", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(body))
 	if err != nil {
-		s.log.Warn("moderation request failed", zap.Error(err))
+		if s.log != nil {
+			s.log.Warn("moderation request failed", zap.Error(err))
+		}
 		return false, ""
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+s.openAIKey)
+	req.Header.Set("Authorization", "Bearer "+apiKey)
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		s.log.Warn("moderation api error", zap.Error(err))
+		if s.log != nil {
+			s.log.Warn("moderation api error", zap.Error(err))
+		}
 		return false, ""
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if s.log != nil {
+			s.log.Warn("moderation api non-2xx status", zap.Int("status", resp.StatusCode))
+		}
+		return false, ""
+	}
+
 	var result moderationResp
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		if s.log != nil {
+			s.log.Warn("moderation response decode failed", zap.Error(err))
+		}
 		return false, ""
 	}
 
 	if len(result.Results) > 0 && result.Results[0].Flagged {
+		res := result.Results[0]
 		var reasons []string
-		for _, cat := range result.Results[0].Categories {
-			if cat.Score > 0.5 {
-				reasons = append(reasons, fmt.Sprintf("%s(%.0f%%)", cat.Category, cat.Score*100))
+		for cat, flagged := range res.Categories {
+			score := res.CategoryScores[cat]
+			if flagged || score > 0.5 {
+				if score > 0 {
+					reasons = append(reasons, fmt.Sprintf("%s(%.0f%%)", cat, score*100))
+				} else {
+					reasons = append(reasons, cat)
+				}
 			}
+		}
+		sort.Strings(reasons)
+		if len(reasons) == 0 {
+			return true, "flagged"
 		}
 		return true, strings.Join(reasons, ", ")
 	}
@@ -105,7 +143,7 @@ func (s *ModerationService) CheckURL(ctx context.Context, url string) (bool, str
 
 // CheckReportText checks report custom text through moderation.
 func (s *ModerationService) CheckReportText(ctx context.Context, text string) (bool, string) {
-	if !s.enabled || text == "" {
+	if s == nil || text == "" {
 		return false, ""
 	}
 	return s.CheckURL(ctx, text)

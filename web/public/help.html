@@ -2,123 +2,173 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>隐私规则 & 免责声明 — Shortlink</title>
+<title>隐私规则 &amp; 免责声明 — Shortlink</title>
 <style>
-:root{--bg:#f8fafc;--card:#fff;--text:#334155;--t2:#64748b;--accent:#4f6ef7;--border:#e2e8f0;--r:12px}
+:root{
+  color-scheme:light dark;
+  --bg:#f6f7fb;--surface:#ffffff;--surface-2:#f8fafc;--ink:#0f172a;--t1:#1e293b;--t2:#475569;--t3:#64748b;
+  --line:#e2e8f0;--accent:#2563eb;--accent-soft:rgba(37,99,235,.09);
+  --shadow:0 12px 32px -12px rgba(15,23,42,.10);
+}
+@media(prefers-color-scheme:dark){
+  :root{
+    --bg:#090d16;--surface:#111827;--surface-2:#0b1220;--ink:#f8fafc;--t1:#e2e8f0;--t2:#94a3b8;--t3:#64748b;
+    --line:#1f2937;--accent:#60a5fa;--accent-soft:rgba(96,165,250,.14);
+    --shadow:0 16px 40px -16px rgba(0,0,0,.55);
+  }
+}
 *{margin:0;padding:0;box-sizing:border-box}
-body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans SC',sans-serif;background:var(--bg);color:var(--text);line-height:1.75;min-height:100vh;-webkit-font-smoothing:antialiased}
-header{background:linear-gradient(135deg,#1e293b,#334155);color:#fff;padding:64px 20px 52px;text-align:center;box-shadow:0 4px 16px rgba(0,0,0,.08)}
-header h1{font-size:29px;font-weight:700;margin-bottom:10px;letter-spacing:-.4px}
-header p{color:#cbd5e1;font-size:14px}
-main{max-width:780px;margin:0 auto;padding:44px 28px 64px}
-.card{background:var(--card);border-radius:var(--r);padding:36px 40px;margin-bottom:26px;border:1px solid var(--border);box-shadow:0 1px 3px rgba(0,0,0,.03);transition:box-shadow .3s}
-.card:hover{box-shadow:0 1px 3px rgba(0,0,0,.04),0 6px 20px rgba(0,0,0,.05)}
-.card h2{font-size:21px;color:#1e293b;margin-bottom:18px;padding-bottom:14px;border-bottom:2px solid #eef2ff;font-weight:700}
-.card h3{font-size:16px;color:#334155;margin:22px 0 12px;font-weight:600}
-.card p,.card li{color:var(--t2);font-size:14px;margin-bottom:12px}
-.card ul{padding-left:22px;margin-bottom:14px}
-.card li{margin-bottom:8px}
-.card li strong{color:#1e293b;font-weight:600}
-.card a{color:var(--accent);text-decoration:none;font-weight:500;border-bottom:1px solid transparent;transition:border-color .2s}
-.card a:hover{border-bottom-color:var(--accent)}
-footer{text-align:center;padding:36px 24px;color:var(--t2);font-size:13px;border-top:1px solid var(--border);background:#fafbfc}
-footer p{margin-bottom:4px}
-footer a{color:var(--accent);text-decoration:none;font-weight:500}
-@media(max-width:600px){main{padding:28px 16px 48px}.card{padding:28px 24px}header{padding:52px 16px 40px}}
+body{
+  font-family:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Noto Sans SC',sans-serif;
+  background:var(--bg);color:var(--t1);line-height:1.75;min-height:100vh;-webkit-font-smoothing:antialiased;
+}
+.topbar{
+  position:sticky;top:0;z-index:20;
+  border-bottom:1px solid var(--line);
+  background:color-mix(in srgb,var(--surface) 84%,transparent);
+  backdrop-filter:blur(14px);
+}
+.topbar-inner{
+  max-width:820px;margin:0 auto;padding:12px 24px;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+}
+.brand{
+  display:inline-flex;align-items:center;gap:10px;text-decoration:none;
+  color:var(--ink);font-weight:800;font-size:15px;letter-spacing:-.02em;
+}
+.mark{
+  width:30px;height:30px;border-radius:9px;background:var(--ink);color:var(--surface);
+  display:grid;place-items:center;font-weight:900;font-size:13px;
+}
+.back-btn{
+  padding:6px 13px;border-radius:9px;border:1px solid var(--line);
+  background:var(--surface);color:var(--t2);text-decoration:none;font-size:13px;font-weight:650;
+  transition:all .15s;
+}
+.back-btn:hover{border-color:var(--accent);color:var(--accent)}
+.hero{max-width:820px;margin:0 auto;padding:40px 24px 20px}
+.pill{
+  display:inline-flex;padding:4px 10px;border-radius:999px;
+  background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:700;margin-bottom:12px;
+}
+.hero h1{font-size:clamp(26px,4vw,34px);font-weight:850;color:var(--ink);letter-spacing:-.03em;margin-bottom:8px}
+.hero p{color:var(--t2);font-size:14px}
+main{max-width:820px;margin:0 auto;padding:12px 24px 56px;display:flex;flex-direction:column;gap:20px}
+.card{
+  background:var(--surface);border-radius:18px;padding:30px 32px;
+  border:1px solid var(--line);box-shadow:var(--shadow);
+}
+.card h2{
+  font-size:19px;font-weight:800;color:var(--ink);margin-bottom:18px;
+  padding-bottom:12px;border-bottom:1px solid var(--line);letter-spacing:-.01em;
+}
+.card h3{font-size:15px;color:var(--ink);margin:20px 0 8px;font-weight:750}
+.card p,.card li{color:var(--t2);font-size:14px;margin-bottom:10px}
+.card ul{padding-left:20px;margin-bottom:12px}
+.card li{margin-bottom:6px}
+.card li strong{color:var(--ink);font-weight:700}
+footer{
+  max-width:820px;margin:0 auto;padding:0 24px 36px;
+  display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;
+  color:var(--t3);font-size:12px;
+}
+footer a{color:var(--accent);text-decoration:none;font-weight:650}
+@media(max-width:600px){
+  .topbar-inner,.hero,main,footer{padding-left:16px;padding-right:16px}
+  .card{padding:22px 20px}
+}
 </style>
 </head>
 <body>
-
-<header>
-  <h1>Shortlink 隐私规则 & 免责声明</h1>
-  <p>最后更新：2026 年 7 月</p>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/"><span class="mark" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span>Shortlink</a>
+    <a class="back-btn" href="/">← 返回首页</a>
+  </div>
 </header>
 
+<section class="hero">
+  <span class="pill">法律与隐私</span>
+  <h1>隐私规则 &amp; 免责声明</h1>
+  <p>最后更新：2026 年 12 月 · 我们坚持最小化数据收集与强加密存储原则</p>
+</section>
+
 <main>
+  <article class="card">
+    <h2>隐私规则</h2>
 
-<div class="card">
-  <h2>隐私规则</h2>
+    <h3>1. 我们收集什么信息</h3>
+    <p>Shortlink 是一个注重隐私的短链服务，仅收集维持服务运行所必需的最小信息：</p>
+    <ul>
+      <li><strong>短链数据</strong>：您提交的原始链接经过 AES-256-GCM 加密后存储，任何人（包括管理员）无法在未拥有加密密钥的情况下查看原始链接内容。</li>
+      <li><strong>访问统计</strong>：当有人访问您创建的短链时，系统会记录访问的大致地理位置（国家/地区级别）用于聚合统计，不公开精确 IP 地址。IP 地址加密或哈希后仅用于速率限制、封禁与防滥用。</li>
+      <li><strong>Cookie</strong>：管理后台与密码保护短链仅使用必要的 HttpOnly 会话 Cookie，不用于广告或跨站追踪。</li>
+    </ul>
 
-  <h3>1. 我们收集什么信息</h3>
-  <p>Shortlink 是一个注重隐私的短链服务。我们仅收集以下必要信息：</p>
-  <ul>
-    <li><strong>短链数据</strong>：您提交的原始链接经过 AES-256-GCM 加密后存储，任何人（包括管理员）无法在未拥有加密密钥的情况下查看原始链接内容。</li>
-    <li><strong>访问统计</strong>：当有人访问您创建的短链时，我们会记录访问的大致地理位置（国家/地区级别）用于统计展示，不记录精确 IP 地址。IP 地址在加密后仅用于速率限制和封禁管理，定期清理。</li>
-    <li><strong>Cookie</strong>：管理后台使用必要的 Session Cookie 维持登录状态，不用于追踪或广告目的。</li>
-  </ul>
+    <h3>2. 我们不收集什么</h3>
+    <ul>
+      <li>不收集个人身份信息（姓名、邮箱、电话号码等）</li>
+      <li>不在短链页面植入第三方商业追踪脚本</li>
+      <li>不出售、分享或交易任何用户数据</li>
+      <li>不建立用户画像或跨站浏览轨迹</li>
+    </ul>
 
-  <h3>2. 我们不收集什么</h3>
-  <ul>
-    <li>不收集个人身份信息（姓名、邮箱、电话号码等）</li>
-    <li>不在短链页面植入第三方追踪脚本</li>
-    <li>不出售、分享或交易任何用户数据</li>
-    <li>不记录用户浏览历史或行为轨迹</li>
-  </ul>
+    <h3>3. 数据存储与安全</h3>
+    <ul>
+      <li>所有原始链接使用 <strong>AES-256-GCM</strong> 认证加密算法存储</li>
+      <li>加密密钥仅保存在服务端环境，不对外暴露</li>
+      <li>过期链接由定时任务自动清理，一次性链接在成功访问后即时失效</li>
+      <li>用户删除短链后，短码会进入冷却期再回收，避免历史链接被意外复用</li>
+    </ul>
 
-  <h3>3. 数据存储与安全</h3>
-  <ul>
-    <li>所有原始链接使用 <strong>AES-256-GCM</strong> 军事级加密算法存储</li>
-    <li>加密密钥仅在服务器端保存，不对外暴露</li>
-    <li>数据库访问受严格权限控制</li>
-    <li>过期链接自动清理，一次性链接访问后即时禁用</li>
-  </ul>
+    <h3>4. 您的权利</h3>
+    <ul>
+      <li>您可以通过创建时生成的管理链接，随时修改或删除自己创建的短链</li>
+      <li>如发现违规或侵权短链，可通过首页举报入口随时反馈</li>
+    </ul>
+  </article>
 
-  <h3>4. 您的权利</h3>
-  <ul>
-    <li>您可以随时删除自己创建的短链（通过管理密钥）</li>
-    <li>您有权知道我们收集了哪些数据</li>
-    <li>如有隐私相关问题，可通过举报功能联系管理员</li>
-  </ul>
-</div>
+  <article class="card">
+    <h2>免责声明</h2>
 
-<div class="card">
-  <h2>免责声明</h2>
+    <h3>1. 服务性质</h3>
+    <p>Shortlink 是一个免费的 URL 缩短工具。本服务按“现状”提供，不作任何明示或暗示的担保。</p>
 
-  <h3>1. 服务性质</h3>
-  <p>Shortlink 是一个免费的 URL 缩短工具。本服务按"现状"提供，不作任何明示或暗示的保证。</p>
+    <h3>2. 链接内容责任</h3>
+    <ul>
+      <li>通过本服务缩短的链接所指向的第三方内容，完全由<strong>原始链接的创建者与目标站点</strong>负责。</li>
+      <li>Shortlink 不对任何第三方网站内容的合法性、安全性或准确性承担责任。</li>
+      <li>请勿使用本服务缩短指向违法、侵权、欺诈、色情、暴力或其他违反公序良俗内容的链接。</li>
+    </ul>
 
-  <h3>2. 链接内容责任</h3>
-  <ul>
-    <li>用户通过本服务缩短的链接所指向的内容，完全由<strong>原始链接的提供者</strong>负责。</li>
-    <li>Shortlink 不对任何缩短链接所指向的第三方网站内容承担法律责任。</li>
-    <li>我们强烈建议用户不要将本服务用于缩短指向违法、侵权、色情、暴力、欺诈或其他违反公序良俗的内容的链接。</li>
-  </ul>
+    <h3>3. 内容审核与举报</h3>
+    <ul>
+      <li>系统内置实时敏感词过滤、风险域名评估与可选 AI 审核机制。</li>
+      <li>用户可随时举报疑似违规短链；经核实违规的短链将被立即删除且不可恢复。</li>
+      <li>重复恶意举报的 IP 将被限制举报权限。</li>
+    </ul>
 
-  <h3>3. 内容审核与举报</h3>
-  <ul>
-    <li>我们部署了自动化敏感词检测系统，对提交的链接进行实时过滤。</li>
-    <li>用户可以通过举报功能报告疑似违规的短链，我们的审核系统（包括 AI 辅助审核和自动化 Bot）会对举报进行处理。</li>
-    <li>经核实确认违规的短链将被立即删除，相关数据不予恢复。</li>
-    <li>重复恶意举报的 IP 将被限制举报权限。</li>
-  </ul>
+    <h3>4. 服务可用性</h3>
+    <ul>
+      <li>我们尽力保障服务稳定运行，但不保证服务永不中断。</li>
+      <li>因维护、网络故障或不可抗力导致的服务中断或数据丢失，本服务不承担赔偿责任。</li>
+    </ul>
 
-  <h3>4. 服务可用性</h3>
-  <ul>
-    <li>我们尽力维持服务的稳定运行，但不保证服务不中断。</li>
-    <li>因服务器维护、网络故障、不可抗力等原因导致的服务中断，Shortlink 不承担责任。</li>
-    <li>我们保留随时修改或终止服务的权利。</li>
-  </ul>
-
-  <h3>5. 禁止用途</h3>
-  <p>您不得使用本服务缩短指向以下内容的链接：</p>
-  <ul>
-    <li>色情、淫秽或成人内容</li>
-    <li>诈骗、钓鱼或欺诈性网站</li>
-    <li>暴力、恐怖主义或极端主义内容</li>
-    <li>侵犯他人知识产权的内容</li>
-    <li>传播恶意软件、病毒或进行网络攻击</li>
-    <li>违反中华人民共和国法律法规的内容</li>
-  </ul>
-
-  <h3>6. 法律适用</h3>
-  <p>本免责声明受中华人民共和国法律管辖。如本声明的任何条款被认定为无效，其余条款仍然有效。</p>
-</div>
-
+    <h3>5. 禁止用途</h3>
+    <p>严禁使用本服务缩短指向以下内容的链接：</p>
+    <ul>
+      <li>色情、淫秽或成人内容</li>
+      <li>诈骗、钓鱼、木马或恶意软件下载页面</li>
+      <li>暴力、恐怖主义或极端主义内容</li>
+      <li>侵犯他人知识产权或隐私权的内容</li>
+      <li>违反适用法律法规的任何内容</li>
+    </ul>
+  </article>
 </main>
 
 <footer>
-  <p>Shortlink — 简单、安全的短链服务 &copy; 2026</p>
+  <span>Shortlink — 极简、安全的短链服务</span>
+  <a href="/">返回创建短链 →</a>
 </footer>
-
 </body>
 </html>

@@ -29,7 +29,7 @@ func (b *BarkNotifier) Send(ctx context.Context, message string) error {
 	if err != nil {
 		return err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := noticeHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}

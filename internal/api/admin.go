@@ -39,6 +39,7 @@ type AdminHandler struct {
 	domainSvc     *service.DomainService
 	captchaSvc    *service.CaptchaService
 	sessionMgr    *auth.SessionManager
+	trustedProxy  bool
 }
 
 func NewAdminHandler(adminSvc *service.AdminService, linkSvc *service.LinkService, apiKeySvc *service.APIKeyService, statsSvc *service.StatsService, banSvc *service.BanService, wordFilterSvc *service.WordFilterService, noticeSvc *service.NoticeService, reportSvc *service.ReportService, modSvc *service.ModerationService, auditSvc *service.AuditService, domainSvc *service.DomainService, captchaSvc *service.CaptchaService, sessionMgr *auth.SessionManager) *AdminHandler {
@@ -47,7 +48,12 @@ func NewAdminHandler(adminSvc *service.AdminService, linkSvc *service.LinkServic
 		statsSvc: statsSvc, banSvc: banSvc, wordFilterSvc: wordFilterSvc,
 		noticeSvc: noticeSvc, reportSvc: reportSvc, modSvc: modSvc,
 		auditSvc: auditSvc, domainSvc: domainSvc, captchaSvc: captchaSvc, sessionMgr: sessionMgr,
+		trustedProxy: true,
 	}
+}
+
+func (h *AdminHandler) SetTrustedProxy(enabled bool) {
+	h.trustedProxy = enabled
 }
 
 func (h *AdminHandler) audit(actorType, actorID, action, resource, resourceID string, c *gin.Context, metadata string) {
@@ -154,7 +160,7 @@ func (h *AdminHandler) ListLinks(c *gin.Context) {
 		return
 	}
 
-	var result []gin.H
+	result := make([]gin.H, 0, len(links))
 	for _, l := range links {
 		result = append(result, gin.H{
 			"short_code":   l.ShortCode,
@@ -250,7 +256,11 @@ func (h *AdminHandler) RevealAPIKey(c *gin.Context) {
 }
 
 func (h *AdminHandler) UpdateAPIKey(c *gin.Context) {
-	id, _ := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		Error(c, http.StatusBadRequest, "invalid api key id")
+		return
+	}
 	var req struct {
 		Name           string   `json:"name"`
 		Purpose        string   `json:"purpose"`
@@ -283,7 +293,11 @@ func (h *AdminHandler) UpdateAPIKey(c *gin.Context) {
 }
 
 func (h *AdminHandler) RevokeAPIKey(c *gin.Context) {
-	id, _ := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		Error(c, http.StatusBadRequest, "invalid api key id")
+		return
+	}
 	if err := h.apiKeySvc.Revoke(c.Request.Context(), id); err != nil {
 		Error(c, http.StatusInternalServerError, err.Error())
 		return
@@ -293,7 +307,11 @@ func (h *AdminHandler) RevokeAPIKey(c *gin.Context) {
 }
 
 func (h *AdminHandler) DeleteAPIKey(c *gin.Context) {
-	id, _ := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		Error(c, http.StatusBadRequest, "invalid api key id")
+		return
+	}
 	if err := h.apiKeySvc.Delete(c.Request.Context(), id); err != nil {
 		Error(c, http.StatusInternalServerError, err.Error())
 		return
@@ -422,6 +440,7 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	if mergedJSON != "" {
 		h.noticeSvc.ReloadFromJSON(mergedJSON)
 		h.reloadRateLimit(mergedJSON)
+		h.reloadReportConfig(mergedJSON)
 		h.reloadTurnstile(mergedJSON)
 		h.reloadCaptcha(mergedJSON)
 		h.reloadModeration(mergedJSON)
@@ -434,7 +453,7 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	h.audit("admin", "", "settings_save", "settings", "", c, "")
 	resp := gin.H{"message": "saved", "version": version.Get()}
 	if suffixChanged {
-		baseURL := requestBaseURL(c)
+		baseURL := h.requestBaseURL(c)
 		h.noticeSvc.SendSuffixChanged(c.Request.Context(), currentSuffix, baseURL)
 		resp["suffix_changed"] = true
 		resp["suffix"] = currentSuffix
@@ -542,29 +561,15 @@ func (h *AdminHandler) RotateSuffix(c *gin.Context) {
 		return
 	}
 
-	baseURL := requestBaseURL(c)
+	baseURL := h.requestBaseURL(c)
 	h.noticeSvc.SendSuffixChanged(c.Request.Context(), newSuffix, baseURL)
 	h.audit("admin", "", "suffix_rotate", "admin", newSuffix, c, "")
 
 	JSON(c, http.StatusOK, gin.H{"suffix": newSuffix})
 }
 
-func requestBaseURL(c *gin.Context) string {
-	scheme := "http"
-	if c.Request.TLS != nil {
-		scheme = "https"
-	} else if proto := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")); proto == "https" || proto == "http" {
-		scheme = proto
-	}
-	host := c.Request.Host
-	if forwardedHost := strings.TrimSpace(c.GetHeader("X-Forwarded-Host")); forwardedHost != "" {
-		host = strings.Split(forwardedHost, ",")[0]
-	}
-	host = sanitizeURLHost(host)
-	if host == "" {
-		host = "127.0.0.1"
-	}
-	return scheme + "://" + host
+func (h *AdminHandler) requestBaseURL(c *gin.Context) string {
+	return publicRequestBaseURL(c, h.trustedProxy)
 }
 
 // ── Reports ──
@@ -592,8 +597,9 @@ func (h *AdminHandler) AutoProcessReports(c *gin.Context) {
 		return
 	}
 
-	// Load bot config from settings
-	botCfg := &service.DefaultBotConfig
+	// Load bot config from settings (copy defaults to avoid mutating package global)
+	botCfgCopy := service.DefaultBotConfig
+	botCfg := &botCfgCopy
 	settings, _ := h.adminSvc.GetSettings(c.Request.Context())
 	if settings != nil && settings.SettingsEnc != "" {
 		plain, _ := h.adminSvc.DecryptSettings(settings.SettingsEnc)
@@ -652,11 +658,18 @@ func (h *AdminHandler) AutoProcessReports(c *gin.Context) {
 }
 
 func (h *AdminHandler) HandleReport(c *gin.Context) {
-	id, _ := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		Error(c, http.StatusBadRequest, "invalid report id")
+		return
+	}
 	var req struct {
 		Action string `json:"action"` // "approve_delete", "reject", "ban_reporter"
 	}
-	c.ShouldBindJSON(&req)
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Error(c, http.StatusBadRequest, "invalid request")
+		return
+	}
 
 	switch req.Action {
 	case "approve_delete":
@@ -681,8 +694,11 @@ func (h *AdminHandler) HandleReport(c *gin.Context) {
 		}
 		_ = h.reportSvc.BanReporterByHash(c.Request.Context(), reporterHash, "admin manual ban")
 		_ = h.reportSvc.Handle(c.Request.Context(), id, false, "manual-ban")
-	default:
+	case "reject":
 		_ = h.reportSvc.Handle(c.Request.Context(), id, false, "manual")
+	default:
+		Error(c, http.StatusBadRequest, "unsupported report action")
+		return
 	}
 	h.audit("admin", "", "report_handle", "report", strconv.FormatUint(id, 10), c, req.Action)
 	JSON(c, http.StatusOK, gin.H{"message": "handled"})
@@ -739,14 +755,18 @@ func (h *AdminHandler) CreateDomain(c *gin.Context) {
 }
 
 func (h *AdminHandler) UpdateDomain(c *gin.Context) {
-	id, _ := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		Error(c, http.StatusBadRequest, "invalid domain id")
+		return
+	}
 	var d model.Domain
 	if err := c.ShouldBindJSON(&d); err != nil {
 		Error(c, http.StatusBadRequest, "invalid request")
 		return
 	}
 	if err := h.domainSvc.Update(c.Request.Context(), id, &d); err != nil {
-		Error(c, http.StatusInternalServerError, err.Error())
+		Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	h.audit("admin", "", "domain_update", "domain", strconv.FormatUint(id, 10), c, "")
@@ -754,7 +774,11 @@ func (h *AdminHandler) UpdateDomain(c *gin.Context) {
 }
 
 func (h *AdminHandler) DeleteDomain(c *gin.Context) {
-	id, _ := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		Error(c, http.StatusBadRequest, "invalid domain id")
+		return
+	}
 	if err := h.domainSvc.Delete(c.Request.Context(), id); err != nil {
 		Error(c, http.StatusInternalServerError, err.Error())
 		return
@@ -775,7 +799,11 @@ func (h *AdminHandler) ListBans(c *gin.Context) {
 }
 
 func (h *AdminHandler) Unban(c *gin.Context) {
-	id, _ := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		Error(c, http.StatusBadRequest, "invalid ban id")
+		return
+	}
 	if err := h.banSvc.Unban(c.Request.Context(), id); err != nil {
 		Error(c, http.StatusInternalServerError, err.Error())
 		return
@@ -961,7 +989,10 @@ func readDiskUsage(path string) gin.H {
 	}
 	total := stat.Blocks * uint64(stat.Bsize)
 	free := stat.Bavail * uint64(stat.Bsize)
-	used := total - free
+	used := uint64(0)
+	if total > free {
+		used = total - free
+	}
 	percent := 0.0
 	if total > 0 {
 		percent = math.Round(float64(used)/float64(total)*1000) / 10

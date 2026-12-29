@@ -107,14 +107,18 @@ func rewriteAdminPath(target *url.URL, from, to string) {
 	if target.RawPath != "" {
 		raw := target.EscapedPath()
 		end := 0
-		for decoded := 0; decoded < len(from); decoded++ {
-			if raw[end] == '%' {
+		for decoded := 0; decoded < len(from) && end < len(raw); decoded++ {
+			if raw[end] == '%' && end+3 <= len(raw) {
 				end += 3
 			} else {
 				end++
 			}
 		}
-		target.RawPath = to + raw[end:]
+		if end <= len(raw) {
+			target.RawPath = to + raw[end:]
+		} else {
+			target.RawPath = ""
+		}
 	}
 	target.Path = to + strings.TrimPrefix(target.Path, from)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"shortlink/internal/model"
+	"time"
 
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -131,54 +132,79 @@ func (b *ReportBot) getOrCreateStats(ctx context.Context, ipHash string) *model.
 }
 
 func (b *ReportBot) updateStats(ctx context.Context, ipHash string, approved bool) {
-	updates := map[string]interface{}{
-		"total_reports": gorm.Expr("total_reports + 1"),
+	if b == nil || b.db == nil || ipHash == "" {
+		return
 	}
+	stats := b.getOrCreateStats(ctx, ipHash)
+	stats.TotalReports++
 	if approved {
-		updates["approved_count"] = gorm.Expr("approved_count + 1")
-		updates["auto_approved"] = gorm.Expr("auto_approved + 1")
+		stats.ApprovedCount++
+		stats.AutoApproved++
 	} else {
-		updates["rejected_count"] = gorm.Expr("rejected_count + 1")
-		updates["auto_rejected"] = gorm.Expr("auto_rejected + 1")
+		stats.RejectedCount++
+		stats.AutoRejected++
 	}
-	// Update trust score: approved / (approved + rejected)
-	updates["trust_score"] = gorm.Expr(
-		"CASE WHEN (approved_count + rejected_count) > 0 THEN CAST(approved_count AS REAL) / (approved_count + rejected_count) ELSE 0.5 END")
-
-	b.db.WithContext(ctx).Model(&model.ReporterStats{}).Where("ip_hash = ?", ipHash).Updates(updates)
+	if total := stats.ApprovedCount + stats.RejectedCount; total > 0 {
+		stats.TrustScore = float64(stats.ApprovedCount) / float64(total)
+	} else {
+		stats.TrustScore = 0.5
+	}
+	stats.LastReportAt = time.Now()
+	b.db.WithContext(ctx).Model(&model.ReporterStats{}).Where("ip_hash = ?", ipHash).Updates(map[string]interface{}{
+		"total_reports":  stats.TotalReports,
+		"approved_count": stats.ApprovedCount,
+		"rejected_count": stats.RejectedCount,
+		"auto_approved":  stats.AutoApproved,
+		"auto_rejected":  stats.AutoRejected,
+		"trust_score":    stats.TrustScore,
+		"last_report_at": stats.LastReportAt,
+	})
 }
 
 // UpdateStatsOnManual allows admin manual actions to affect reporter trust.
-func (b *ReportBot) UpdateStatsOnManual(ctx context.Context, ipHash string, approved bool) {
-	updates := map[string]interface{}{
-		"total_reports": gorm.Expr("total_reports + 1"),
+// Returns the updated reporter stats when available.
+func (b *ReportBot) UpdateStatsOnManual(ctx context.Context, ipHash string, approved bool) *model.ReporterStats {
+	if b == nil || b.db == nil || ipHash == "" {
+		return nil
 	}
-	if approved {
-		updates["approved_count"] = gorm.Expr("approved_count + 1")
-	} else {
-		updates["rejected_count"] = gorm.Expr("rejected_count + 1")
-	}
-	// Recalculate trust
-	updates["trust_score"] = gorm.Expr(
-		"CASE WHEN (approved_count + rejected_count) > 0 THEN CAST(approved_count AS REAL) / (approved_count + rejected_count) ELSE 0.5 END")
-
-	result := b.db.WithContext(ctx).Model(&model.ReporterStats{}).Where("ip_hash = ?", ipHash).Updates(updates)
-	if result.RowsAffected == 0 {
-		// First-time — create with initial trust
-		trust := 0.5
+	var stats model.ReporterStats
+	err := b.db.WithContext(ctx).Where("ip_hash = ?", ipHash).First(&stats).Error
+	if err != nil {
+		trust := 0.3
 		if approved {
 			trust = 0.7
-		} else {
-			trust = 0.3
 		}
-		b.db.WithContext(ctx).Create(&model.ReporterStats{
+		stats = model.ReporterStats{
 			IPHash:        ipHash,
 			TotalReports:  1,
 			TrustScore:    trust,
 			ApprovedCount: boolToInt(approved),
 			RejectedCount: boolToInt(!approved),
-		})
+			LastReportAt:  time.Now(),
+		}
+		b.db.WithContext(ctx).Create(&stats)
+		return &stats
 	}
+	stats.TotalReports++
+	if approved {
+		stats.ApprovedCount++
+	} else {
+		stats.RejectedCount++
+	}
+	if total := stats.ApprovedCount + stats.RejectedCount; total > 0 {
+		stats.TrustScore = float64(stats.ApprovedCount) / float64(total)
+	} else {
+		stats.TrustScore = 0.5
+	}
+	stats.LastReportAt = time.Now()
+	b.db.WithContext(ctx).Model(&model.ReporterStats{}).Where("ip_hash = ?", ipHash).Updates(map[string]interface{}{
+		"total_reports":  stats.TotalReports,
+		"approved_count": stats.ApprovedCount,
+		"rejected_count": stats.RejectedCount,
+		"trust_score":    stats.TrustScore,
+		"last_report_at": stats.LastReportAt,
+	})
+	return &stats
 }
 
 func boolToInt(b bool) int64 {

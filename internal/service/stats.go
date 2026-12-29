@@ -86,9 +86,13 @@ func (s *StatsService) GetDashboardStats(ctx context.Context) (map[string]interf
 	if err != nil {
 		totalLinks = 0
 	}
+	totalClicks, err := s.linkRepo.SumClicks(ctx)
+	if err != nil {
+		totalClicks = 0
+	}
 
 	return map[string]interface{}{
 		"total_links":  totalLinks,
-		"total_clicks": 0,
+		"total_clicks": totalClicks,
 	}, nil
 }

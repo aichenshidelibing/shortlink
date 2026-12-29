@@ -88,7 +88,7 @@ func isSafeShortCode(code string) bool {
 
 func isReservedShortCode(code string) bool {
 	switch strings.ToLower(strings.TrimSpace(code)) {
-	case "api", "manage", "help", "index.html", "__admin", "dashboard", "favicon.ico", "robots.txt", "assets", "static":
+	case "api", "cap", "manage", "help", "index.html", "__admin", "dashboard", "favicon.ico", "robots.txt", "assets", "static":
 		return true
 	default:
 		return false
@@ -273,7 +273,11 @@ func (s *LinkService) CreateWithOptions(ctx context.Context, opts CreateOptions)
 func (s *LinkService) Resolve(ctx context.Context, code string) (string, *model.Link, error) {
 	// Cache only stores the decrypted URL; we still fetch the row on cache hits
 	// so expiration/status checks and click accounting remain correct.
-	cachedURL, cacheErr := s.cache.GetLink(ctx, code)
+	var cachedURL string
+	var cacheErr error = fmt.Errorf("cache unavailable")
+	if s.cache != nil {
+		cachedURL, cacheErr = s.cache.GetLink(ctx, code)
+	}
 
 	link, err := s.repo.GetByCode(ctx, code)
 	if err != nil {
@@ -287,7 +291,9 @@ func (s *LinkService) Resolve(ctx context.Context, code string) (string, *model.
 	if link.ExpiresAt != nil && time.Now().After(*link.ExpiresAt) {
 		go func(code string) {
 			_ = s.repo.Delete(context.Background(), code)
-			s.cache.DeleteLink(context.Background(), code)
+			if s.cache != nil {
+				_ = s.cache.DeleteLink(context.Background(), code)
+			}
 		}(code)
 		return "", nil, fmt.Errorf("link expired")
 	}
@@ -310,8 +316,8 @@ func (s *LinkService) Resolve(ctx context.Context, code string) (string, *model.
 
 	// Only cache links that don't need per-request gating and never expire.
 	// Expiring links must always hit the DB so they stop redirecting on time.
-	if !link.IsOnce && link.PasswordHash == "" && link.ExpiresAt == nil {
-		s.cache.SetLink(ctx, code, string(url), 24*time.Hour)
+	if s.cache != nil && !link.IsOnce && link.PasswordHash == "" && link.ExpiresAt == nil {
+		_ = s.cache.SetLink(ctx, code, string(url), 24*time.Hour)
 	}
 	return string(url), link, nil
 }
@@ -427,7 +433,9 @@ func (s *LinkService) UpdateByUser(ctx context.Context, code, editToken string, 
 	if err := s.repo.UpdateByCode(ctx, link.ShortCode, updates); err != nil {
 		return err
 	}
-	s.cache.DeleteLink(ctx, code)
+	if s.cache != nil {
+		_ = s.cache.DeleteLink(ctx, code)
+	}
 	return nil
 }
 
@@ -444,10 +452,12 @@ func (s *LinkService) DeleteByUser(ctx context.Context, code, editToken string) 
 	if err := s.repo.Delete(ctx, code); err != nil {
 		return err
 	}
-	s.cache.DeleteLink(ctx, code)
+	if s.cache != nil {
+		_ = s.cache.DeleteLink(ctx, code)
+	}
 
 	// Recycle the code
-	if err := s.repo.AddRecycled(ctx, code, link.ClickCount, cooldown); err != nil {
+	if err := s.repo.AddRecycled(ctx, code, link.ClickCount, cooldown); err != nil && s.log != nil {
 		s.log.Warn("recycle code failed", zap.String("code", code), zap.Error(err))
 	}
 	return nil
@@ -480,7 +490,7 @@ func (s *LinkService) CleanupExpired(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if n > 0 {
+	if n > 0 && s.log != nil {
 		s.log.Info("cleaned expired links", zap.Int64("count", n))
 	}
 	return n, nil
@@ -492,7 +502,7 @@ func (s *LinkService) ReleaseCodes(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if n > 0 {
+	if n > 0 && s.log != nil {
 		s.log.Info("released recycled codes", zap.Int64("count", n))
 	}
 	return n, nil
@@ -515,7 +525,9 @@ func (s *LinkService) Delete(ctx context.Context, code string) error {
 	if err := s.repo.Delete(ctx, code); err != nil {
 		return err
 	}
-	s.cache.DeleteLink(ctx, code)
+	if s.cache != nil {
+		_ = s.cache.DeleteLink(ctx, code)
+	}
 	return nil
 }
 

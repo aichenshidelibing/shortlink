@@ -29,7 +29,7 @@ func (w *WeComNotifier) Send(ctx context.Context, message string) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := noticeHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}

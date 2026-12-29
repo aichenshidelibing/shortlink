@@ -185,6 +185,10 @@ func main() {
 				CapSecretKey              string `json:"cap_secret_key"`
 				CapVerifyURL              string `json:"cap_verify_url"`
 				CapAPIEndpoint            string `json:"cap_api_endpoint"`
+				PlayCaptchaEnabled        bool   `json:"playcaptcha_enabled"`
+				PlayCaptchaSiteKey        string `json:"playcaptcha_site_key"`
+				PlayCaptchaSecretKey      string `json:"playcaptcha_secret_key"`
+				PlayCaptchaEndpoint       string `json:"playcaptcha_endpoint"`
 				ModEnabled                bool   `json:"mod_enabled"`
 				ModOpenAIKey              string `json:"mod_openai_key"`
 				ModAutoDel                bool   `json:"mod_auto_delete"`
@@ -196,12 +200,19 @@ func main() {
 				if boot.Version != "" {
 					version.Set(boot.Version)
 				}
+				_, hasCFEnabled := rawSetting(plain, "cf_enabled")
+				_, hasCFSiteKey := rawSetting(plain, "cf_site_key")
+				_, hasCFSecret := rawSetting(plain, "cf_secret_key")
 				_, hasCaptchaEnabled := rawSetting(plain, "captcha_enabled")
 				_, hasCaptchaProvider := rawSetting(plain, "captcha_provider")
 				_, hasCapSiteKey := rawSetting(plain, "cap_site_key")
 				_, hasCapSecretKey := rawSetting(plain, "cap_secret_key")
 				_, hasCapVerifyURL := rawSetting(plain, "cap_verify_url")
 				_, hasCapAPIEndpoint := rawSetting(plain, "cap_api_endpoint")
+				_, hasPlayCaptchaEnabled := rawSetting(plain, "playcaptcha_enabled")
+				_, hasPlayCaptchaSiteKey := rawSetting(plain, "playcaptcha_site_key")
+				_, hasPlayCaptchaSecretKey := rawSetting(plain, "playcaptcha_secret_key")
+				_, hasPlayCaptchaEndpoint := rawSetting(plain, "playcaptcha_endpoint")
 				if boot.RateCreate > 0 || boot.RateRedirect > 0 {
 					rc := *middleware.GetRateLimitConfig()
 					if boot.RateCreate > 0 {
@@ -213,11 +224,19 @@ func main() {
 					middleware.SetRateLimitConfig(&rc)
 				}
 				middleware.SetRateLimitWhitelist(boot.RateWhitelist)
-				middleware.SetCFTurnstileConfig(&config.CloudflareConfig{
-					Enabled:   boot.CFEnabled,
-					SiteKey:   boot.CFSiteKey,
-					SecretKey: boot.CFSecret,
-				})
+				if hasCFEnabled || hasCFSiteKey || hasCFSecret {
+					cfCfg := cfg.Cloudflare
+					if hasCFEnabled {
+						cfCfg.Enabled = boot.CFEnabled
+					}
+					if hasCFSiteKey {
+						cfCfg.SiteKey = boot.CFSiteKey
+					}
+					if hasCFSecret {
+						cfCfg.SecretKey = boot.CFSecret
+					}
+					middleware.SetCFTurnstileConfig(&cfCfg)
+				}
 				captchaCfg := captchaSvc.Config()
 				if hasCaptchaEnabled {
 					captchaCfg.Enabled = boot.CaptchaEnabled
@@ -251,6 +270,18 @@ func main() {
 				}
 				if hasCapAPIEndpoint {
 					captchaCfg.Cap.APIEndpoint = boot.CapAPIEndpoint
+				}
+				if hasPlayCaptchaEnabled {
+					captchaCfg.PlayCaptcha.Enabled = boot.PlayCaptchaEnabled
+				}
+				if hasPlayCaptchaSiteKey {
+					captchaCfg.PlayCaptcha.SiteKey = boot.PlayCaptchaSiteKey
+				}
+				if hasPlayCaptchaSecretKey {
+					captchaCfg.PlayCaptcha.SecretKey = boot.PlayCaptchaSecretKey
+				}
+				if hasPlayCaptchaEndpoint {
+					captchaCfg.PlayCaptcha.Endpoint = boot.PlayCaptchaEndpoint
 				}
 				captchaSvc.ReloadConfig(captchaCfg)
 				reportSvc.ReloadConfig(service.ReportConfig{DailyLimit: boot.ReportDailyLimit, MinInterval: boot.ReportMinInterval, AutoBanAfter: boot.ReportAutoBan})
@@ -338,6 +369,7 @@ func main() {
 	publicHandler := api.NewPublicHandler(linkSvc, apiKeySvc, noticeSvc, wordFilterSvc, banSvc, adminSvc, reportSvc, modSvc, safeScanner, statusSvc, cfg)
 	redirectHandler := api.NewRedirectHandler(linkSvc, linkRepo, clickRepo, clickWorker, strong, statsSvc)
 	adminHandler := api.NewAdminHandler(adminSvc, linkSvc, apiKeySvc, statsSvc, banSvc, wordFilterSvc, noticeSvc, reportSvc, modSvc, auditSvc, domainSvc, captchaSvc, auth.NewSessionManager(cfg.Admin.SessionSecret))
+	adminHandler.SetTrustedProxy(cfg.Server.TrustedProxy)
 
 	// Static
 	r.StaticFile("/", "./web/public/dist/index.html")

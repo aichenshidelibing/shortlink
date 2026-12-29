@@ -24,7 +24,8 @@ func init() {
 // SetRateLimitConfig updates the rate limit config at runtime.
 func SetRateLimitConfig(cfg *config.RateLimitConfig) {
 	if cfg != nil {
-		globalRateLimit.Store(cfg)
+		copy := *cfg
+		globalRateLimit.Store(&copy)
 	}
 }
 
@@ -73,9 +74,11 @@ func RateLimit(cache *repository.CacheRepository, cfg *config.RateLimitConfig) g
 		path := c.Request.URL.Path
 
 		// Exempt healthcheck probe and whitelisted IPs from rate limiting
-		if path == "/api/config" && (ip == "127.0.0.1" || ip == "::1") {
-			c.Next()
-			return
+		if path == "/api/config" {
+			if parsed := net.ParseIP(ip); parsed != nil && parsed.IsLoopback() {
+				c.Next()
+				return
+			}
 		}
 		if isWhitelisted(ip) {
 			c.Next()

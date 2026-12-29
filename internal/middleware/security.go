@@ -15,11 +15,10 @@ import (
 // assetOrigins tracks origins (scheme://host) used by operator-configured
 // display assets (background image/video, favicon). Refreshed on settings save
 // via ReloadCSPAssets.
-var assetOrigins atomic.Value // []string
+var assetOrigins atomic.Value   // []string
+var connectOrigins atomic.Value // []string
 
-// SetCSPAssetOrigins sets the currently-active asset origins. Empty entries
-// are ignored; pass nil/empty to clear.
-func SetCSPAssetOrigins(origins []string) {
+func sanitizeOrigins(origins []string) []string {
 	clean := make([]string, 0, len(origins))
 	seen := map[string]struct{}{}
 	for _, origin := range origins {
@@ -32,7 +31,17 @@ func SetCSPAssetOrigins(origins []string) {
 		seen[origin] = struct{}{}
 		clean = append(clean, origin)
 	}
-	assetOrigins.Store(clean)
+	return clean
+}
+
+// SetCSPAssetOrigins sets the currently-active asset origins. Empty entries
+// are ignored; pass nil/empty to clear.
+func SetCSPAssetOrigins(origins []string) {
+	assetOrigins.Store(sanitizeOrigins(origins))
+}
+
+func SetCSPConnectOrigins(origins []string) {
+	connectOrigins.Store(sanitizeOrigins(origins))
 }
 
 // ReloadCSPAssets reads the admin settings, extracts current display asset URLs,
@@ -41,38 +50,58 @@ func ReloadCSPAssets(ctx context.Context, adminSvc *service.AdminService) {
 	settings, err := adminSvc.GetSettings(ctx)
 	if err != nil || settings == nil || settings.SettingsEnc == "" {
 		SetCSPAssetOrigins(nil)
+		SetCSPConnectOrigins(nil)
 		return
 	}
 	plain, err := adminSvc.DecryptSettings(settings.SettingsEnc)
 	if err != nil {
 		SetCSPAssetOrigins(nil)
+		SetCSPConnectOrigins(nil)
 		return
 	}
 	var s struct {
-		BGURL      string `json:"bg_url"`
-		FaviconURL string `json:"favicon_url"`
-		QRLogoURL  string `json:"qr_logo_url"`
+		BGURL          string `json:"bg_url"`
+		FaviconURL     string `json:"favicon_url"`
+		QRLogoURL      string `json:"qr_logo_url"`
+		CapAPIEndpoint string `json:"cap_api_endpoint"`
 	}
 	if err := json.Unmarshal([]byte(plain), &s); err != nil {
 		SetCSPAssetOrigins(nil)
+		SetCSPConnectOrigins(nil)
 		return
 	}
 	SetCSPAssetOrigins([]string{originOf(s.BGURL), originOf(s.FaviconURL), originOf(s.QRLogoURL)})
+	SetCSPConnectOrigins([]string{originOf(s.CapAPIEndpoint)})
 }
 
 func originOf(rawURL string) string {
+	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
 		return ""
 	}
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme == "" || u.Host == "" {
+	if err != nil || u.Host == "" {
 		return ""
 	}
-	return u.Scheme + "://" + u.Host
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	if strings.ContainsAny(u.Host, " \t\r\n;'\"") {
+		return ""
+	}
+	return scheme + "://" + u.Host
 }
 
 func currentAssetOrigins() []string {
 	if v, ok := assetOrigins.Load().([]string); ok {
+		return v
+	}
+	return nil
+}
+
+func currentConnectOrigins() []string {
+	if v, ok := connectOrigins.Load().([]string); ok {
 		return v
 	}
 	return nil
@@ -114,6 +143,11 @@ func SecurityHeaders() gin.HandlerFunc {
 			mediaSrc += " https:"
 		}
 
+		connectSrc := "'self' https://cdn.jsdelivr.net https://challenges.cloudflare.com"
+		for _, origin := range currentConnectOrigins() {
+			connectSrc += " " + origin
+		}
+
 		c.Header("Content-Security-Policy",
 			"default-src 'self'; "+
 				"script-src 'self' 'unsafe-inline' 'unsafe-eval' https://unpkg.com https://cdnjs.cloudflare.com https://challenges.cloudflare.com https://cdn.jsdelivr.net; "+
@@ -122,13 +156,13 @@ func SecurityHeaders() gin.HandlerFunc {
 				"media-src "+mediaSrc+"; "+
 				"frame-src https://challenges.cloudflare.com https://cdn.jsdelivr.net; "+
 				"worker-src 'self' blob:; "+
-				"connect-src 'self' https://cdn.jsdelivr.net")
+				"connect-src "+connectSrc)
 
 		// Feature policy
 		c.Header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 
 		// HSTS (HTTPS only)
-		if c.Request.TLS != nil || c.GetHeader("X-Forwarded-Proto") == "https" {
+		if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
 			c.Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
 

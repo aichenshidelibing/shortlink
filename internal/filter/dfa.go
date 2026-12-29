@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"regexp"
 	"sync"
 	"unicode"
 )
@@ -12,11 +13,11 @@ type Node struct {
 }
 
 type DFA struct {
-	mu       sync.RWMutex
-	root     *Node
-	wordMap  map[string]int
-	whiteList []string
-	whiteRegex []string
+	mu         sync.RWMutex
+	root       *Node
+	wordMap    map[string]int
+	whiteList  []string
+	whiteRegex []*regexp.Regexp
 }
 
 func NewDFA() *DFA {
@@ -27,6 +28,9 @@ func NewDFA() *DFA {
 }
 
 func (d *DFA) AddWord(word string, level int) {
+	if word == "" {
+		return
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -41,8 +45,12 @@ func (d *DFA) AddWord(word string, level int) {
 		node = node.Children[r]
 	}
 	node.IsEnd = true
-	node.Level = level
-	d.wordMap[word] = level
+	if level > node.Level {
+		node.Level = level
+	}
+	if prev, ok := d.wordMap[word]; !ok || level > prev {
+		d.wordMap[word] = level
+	}
 }
 
 func (d *DFA) RemoveWord(word string) {
@@ -55,6 +63,9 @@ func (d *DFA) RemoveWord(word string) {
 func (d *DFA) rebuild() {
 	d.root = &Node{Children: make(map[rune]*Node)}
 	for word, level := range d.wordMap {
+		if word == "" {
+			continue
+		}
 		node := d.root
 		for _, r := range word {
 			if node.Children == nil {
@@ -66,22 +77,42 @@ func (d *DFA) rebuild() {
 			node = node.Children[r]
 		}
 		node.IsEnd = true
-		node.Level = level
+		if level > node.Level {
+			node.Level = level
+		}
 	}
 }
 
 func (d *DFA) ReloadWords(words map[string]int) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.wordMap = words
+	copied := make(map[string]int, len(words))
+	for word, level := range words {
+		if word == "" {
+			continue
+		}
+		if prev, ok := copied[word]; !ok || level > prev {
+			copied[word] = level
+		}
+	}
+	d.wordMap = copied
 	d.rebuild()
 }
 
 func (d *DFA) SetWhiteList(exact []string, regex []string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.whiteList = exact
-	d.whiteRegex = regex
+	d.whiteList = append([]string(nil), exact...)
+	compiled := make([]*regexp.Regexp, 0, len(regex))
+	for _, pat := range regex {
+		if pat == "" {
+			continue
+		}
+		if re, err := regexp.Compile(pat); err == nil {
+			compiled = append(compiled, re)
+		}
+	}
+	d.whiteRegex = compiled
 }
 
 func (d *DFA) Check(text string) (found bool, level int, match string) {
@@ -100,8 +131,10 @@ func (d *DFA) Check(text string) (found bool, level int, match string) {
 				node = next
 				if node.IsEnd {
 					candidate := string(runes[i : j+1])
-					if !d.inWhiteList(candidate) {
-						return true, node.Level, candidate
+					if !d.inWhiteList(candidate) && (!found || node.Level > level) {
+						found = true
+						level = node.Level
+						match = candidate
 					}
 				}
 			} else {
@@ -109,12 +142,17 @@ func (d *DFA) Check(text string) (found bool, level int, match string) {
 			}
 		}
 	}
-	return false, 0, ""
+	return found, level, match
 }
 
 func (d *DFA) inWhiteList(word string) bool {
 	for _, w := range d.whiteList {
 		if w == word {
+			return true
+		}
+	}
+	for _, re := range d.whiteRegex {
+		if re.MatchString(word) {
 			return true
 		}
 	}

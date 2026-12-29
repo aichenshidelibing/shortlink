@@ -2,140 +2,724 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>Shortlink — 短链服务</title>
+<title>Shortlink — 极简安全短链</title>
 <style>
-
 :root{
-  --bg:#eef4ff;--paper:#fbfdff;--card:#ffffff;--text:#152033;--t2:#52627a;--t3:#8a98ad;
-  --accent:#3157ff;--accent2:#00a7c8;--ink:#0b1220;--line:#dbe6f5;--input-bg:#f7faff;
-  --ok:#16a36a;--slow:#d98705;--down:#dd3b4a;--r:22px;
-  --shadow:0 24px 70px rgba(28,59,118,.16),0 2px 10px rgba(15,23,42,.06)
+  --bg:#f6f7fb;--bg-subtle:#eef1f7;--surface:#ffffff;--surface-2:#f8fafc;
+  --ink:#0f172a;--t1:#1e293b;--t2:#475569;--t3:#64748b;--line:#e2e8f0;--line-strong:#cbd5e1;
+  --accent:#2563eb;--accent-hover:#1d4ed8;--accent-soft:rgba(37,99,235,.09);--accent-ring:rgba(37,99,235,.16);
+  --ok:#059669;--ok-soft:rgba(5,150,105,.11);--slow:#d97706;--slow-soft:rgba(217,119,6,.12);
+  --down:#dc2626;--down-soft:rgba(220,38,38,.10);
+  --r-sm:10px;--r-md:14px;--r-lg:20px;--r-xl:24px;
+  --shadow-sm:0 1px 2px rgba(15,23,42,.04);
+  --shadow-md:0 12px 32px -12px rgba(15,23,42,.10),0 2px 6px rgba(15,23,42,.04);
+  --shadow-lg:0 24px 60px -20px rgba(15,23,42,.16),0 4px 12px rgba(15,23,42,.05);
+  --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
+}
+body[data-theme="dark"]{
+  --bg:#090d16;--bg-subtle:#0d1322;--surface:#111827;--surface-2:#0b1220;
+  --ink:#f8fafc;--t1:#e2e8f0;--t2:#94a3b8;--t3:#64748b;--line:#1f2937;--line-strong:#334155;
+  --accent:#3b82f6;--accent-hover:#60a5fa;--accent-soft:rgba(59,130,246,.14);--accent-ring:rgba(96,165,250,.22);
+  --ok:#34d399;--ok-soft:rgba(52,211,153,.14);--slow:#fbbf24;--slow-soft:rgba(251,191,36,.15);
+  --down:#f87171;--down-soft:rgba(248,113,113,.15);
+  --shadow-sm:0 1px 2px rgba(0,0,0,.35);
+  --shadow-md:0 16px 40px -16px rgba(0,0,0,.55);
+  --shadow-lg:0 28px 70px -20px rgba(0,0,0,.70);
 }
 *{margin:0;padding:0;box-sizing:border-box}
-body{font-family:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans SC',sans-serif;background:var(--bg);color:var(--text);min-height:100vh;-webkit-font-smoothing:antialiased;overflow-x:hidden}
-.bg-default{position:fixed;inset:0;z-index:0;background:linear-gradient(135deg,#eaf1ff 0%,#f8fbff 48%,#edf7ff 100%)}
-.bg-default::before{content:'';position:absolute;inset:-20%;background:linear-gradient(115deg,transparent 0 18%,rgba(49,87,255,.08) 18% 18.4%,transparent 18.4% 36%,rgba(0,167,200,.08) 36% 36.35%,transparent 36.35% 58%,rgba(49,87,255,.06) 58% 58.3%,transparent 58.3%);transform:rotate(-7deg);pointer-events:none}
-.bg-default::after{content:'';position:absolute;width:760px;height:760px;border-radius:50%;background:radial-gradient(circle,rgba(49,87,255,.14),transparent 62%);right:-260px;top:-260px;pointer-events:none}
-.bg-custom{position:fixed;inset:0;z-index:0;overflow:hidden;display:none}#bg-img,#bg-vid{width:100%;height:100%;object-fit:cover;opacity:.58;display:none}.bg-custom::after{content:'';position:absolute;inset:0;background:linear-gradient(135deg,rgba(238,244,255,.38),rgba(248,251,255,.54))}
-.tools{position:fixed;top:18px;right:18px;z-index:40;display:flex;gap:10px;align-items:center;padding:6px;border:1px solid rgba(255,255,255,.52);background:rgba(255,255,255,.42);backdrop-filter:blur(22px) saturate(150%);border-radius:999px;box-shadow:0 18px 44px rgba(28,59,118,.14),inset 0 1px 0 rgba(255,255,255,.5)}select.tool-select{height:38px;padding:0 38px 0 16px;border-radius:999px;border:1px solid rgba(49,87,255,.16);background:linear-gradient(180deg,rgba(255,255,255,.96),rgba(241,246,255,.9));color:#152033;font-size:12px;font-weight:900;box-shadow:0 8px 22px rgba(15,23,42,.07);outline:none;cursor:pointer;appearance:none;-webkit-appearance:none;background-image:none!important;transition:transform .16s,box-shadow .16s,border-color .16s}select.tool-select:hover{transform:translateY(-1px);border-color:rgba(49,87,255,.34);box-shadow:0 12px 28px rgba(49,87,255,.12)}select.tool-select:focus{box-shadow:0 0 0 3px rgba(49,87,255,.18),0 12px 28px rgba(49,87,255,.12)}select.tool-select option{background:#fff;color:#152033;font-weight:800}body[data-theme="dark"] .tools{border-color:rgba(123,154,255,.24);background:rgba(7,16,30,.54);box-shadow:0 18px 44px rgba(0,0,0,.3),inset 0 1px 0 rgba(255,255,255,.06)}body[data-theme="dark"] select.tool-select{border-color:rgba(123,154,255,.26);color:#f8fbff;box-shadow:0 10px 26px rgba(0,0,0,.24)}body[data-theme="dark"] select.tool-select:hover{border-color:rgba(123,154,255,.48);box-shadow:0 14px 34px rgba(0,0,0,.3)}body[data-theme="dark"] select.tool-select option{background:#111c30;color:#f8fbff}
-.pub-shell{position:relative;z-index:2;width:100%;max-width:1120px;margin:0 auto;padding:104px 24px 26px;display:grid;grid-template-columns:minmax(0,1fr);gap:24px}.ann-wrap{width:100%;max-width:760px;margin:0 auto}.wrap{position:relative;z-index:2;display:flex;justify-content:center;width:100%;padding:0}.wrap::before{content:'LINK / SIGNAL / READY';position:absolute;left:calc(50% - 370px);top:-26px;color:rgba(49,87,255,.55);font-size:11px;font-weight:900;letter-spacing:2.8px}.card{width:100%;max-width:620px;background:linear-gradient(180deg,rgba(255,255,255,.96),rgba(246,250,255,.91));border:1px solid rgba(255,255,255,.8);border-radius:34px;padding:42px;box-shadow:var(--shadow);backdrop-filter:blur(22px);position:relative;overflow:hidden}.card::before{content:'';position:absolute;left:0;right:0;top:0;height:7px;background:linear-gradient(90deg,var(--accent),var(--accent2),#7c3aed)}.card::after{content:'';position:absolute;width:220px;height:220px;border:1px solid rgba(49,87,255,.12);border-radius:50%;right:-88px;top:-96px;box-shadow:inset 0 0 0 18px rgba(49,87,255,.025);pointer-events:none}.brand{text-align:left;margin-bottom:26px}.brand-icon{display:inline-flex;width:64px;height:64px;border-radius:22px;background:conic-gradient(from 210deg,var(--accent),#7c3aed,var(--accent2),var(--accent));align-items:center;justify-content:center;font-size:28px;margin-bottom:16px;box-shadow:0 18px 42px rgba(49,87,255,.28)}.brand h1{font-size:34px;color:var(--ink);font-weight:950;letter-spacing:-1.2px;line-height:1}.brand .sub{color:var(--t2);font-size:14px;margin-top:8px;max-width:360px;line-height:1.7}.fld{margin-bottom:15px}.fld label{display:block;font-size:11px;font-weight:900;color:var(--t2);margin-bottom:7px;text-transform:uppercase;letter-spacing:1px}.fld input,.fld select{width:100%;padding:14px 16px;border-radius:16px;border:1.5px solid var(--line);background:var(--input-bg);color:var(--text);font-size:14px;outline:none;transition:border-color .18s,box-shadow .18s,background .18s}.fld input:focus,.fld select:focus{border-color:var(--accent);background:#fff;box-shadow:0 0 0 4px rgba(49,87,255,.11)}.fld input::placeholder{color:var(--t3)}.fld select{cursor:pointer;appearance:none;background-image:none!important;background-image:none!important}.row{display:flex;gap:12px}.row .fld{flex:1}.once-wrap{height:100%;display:flex;align-items:center}.once-label{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--t2);cursor:pointer;padding-top:5px}.once-label input[type=checkbox],.privacy input[type=checkbox]{appearance:none;width:19px;height:19px;min-width:19px;border:2px solid var(--line);border-radius:7px;cursor:pointer;transition:all .15s;position:relative;background:#fff}.once-label input[type=checkbox]:checked,.privacy input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)}.once-label input[type=checkbox]:checked::after,.privacy input[type=checkbox]:checked::after{content:'✓';position:absolute;color:#fff;font-size:12px;font-weight:900;top:50%;left:50%;transform:translate(-50%,-50%)}.privacy{display:flex;align-items:flex-start;gap:10px;margin:18px 0;color:var(--t2);font-size:13px;line-height:1.7;padding:13px 15px;background:#f7faff;border-radius:16px;border:1.5px solid var(--line)}.privacy a{color:var(--accent);text-decoration:none;font-weight:800}.privacy a:hover{color:#1d4ed8}#captcha-panel{display:none;margin:18px 0;padding:16px;border:1.5px solid color-mix(in srgb,var(--accent) 20%,var(--line));border-radius:22px;background:linear-gradient(135deg,rgba(255,255,255,.86),rgba(238,245,255,.78));box-shadow:inset 0 1px 0 rgba(255,255,255,.72),0 14px 36px rgba(49,87,255,.10);position:relative;overflow:hidden}#captcha-panel::before{content:'';position:absolute;left:-40px;top:-60px;width:150px;height:150px;border-radius:50%;background:radial-gradient(circle,rgba(49,87,255,.16),transparent 66%);pointer-events:none}#captcha-panel.on{display:block}.captcha-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px;position:relative}.captcha-mark{width:34px;height:34px;border-radius:14px;display:flex;align-items:center;justify-content:center;background:conic-gradient(from 180deg,var(--accent),var(--accent2),#7c3aed,var(--accent));color:#fff;font-size:15px;box-shadow:0 10px 24px rgba(49,87,255,.22);flex:0 0 auto}.captcha-copy{display:flex;gap:11px;align-items:flex-start}.captcha-title{font-size:13px;font-weight:950;color:var(--ink);letter-spacing:.2px}.captcha-desc{font-size:12px;color:var(--t2);line-height:1.55;margin-top:2px}.captcha-badge{font-size:11px;font-weight:950;border-radius:999px;padding:5px 10px;background:#eaf0ff;color:var(--accent);white-space:nowrap;border:1px solid rgba(49,87,255,.14)}.captcha-badge.ok{background:#dff8ea;color:#087445;border-color:rgba(22,163,106,.18)}.captcha-badge.warn{background:#fff0c7;color:#9a5b00;border-color:rgba(217,135,5,.2)}.cap-widget-wrap{display:none;margin-top:10px;position:relative}.cap-widget-wrap cap-widget{display:block;--cap-background:var(--card);--cap-border-color:var(--line);--cap-border-radius:16px;--cap-color:var(--text);--cap-checkbox-background:var(--input-bg);--cap-checkbox-border-color:var(--line);--cap-spinner-color:var(--accent);--cap-checkmark-color:var(--ok);color-scheme:light dark}#captcha-panel.need-cap .cap-widget-wrap{display:block}body[data-theme="dark"] #captcha-panel{background:linear-gradient(135deg,rgba(17,28,48,.9),rgba(12,22,39,.78));border-color:#26354d;box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 18px 44px rgba(0,0,0,.24)}body[data-theme="dark"] .cap-widget-wrap cap-widget{--cap-background:#0c1627;--cap-border-color:#26354d;--cap-color:#e8eef8;--cap-checkbox-background:#111c30;--cap-checkbox-border-color:#3a4b68;--cap-spinner-color:#7b9aff}#cf-box{display:flex;justify-content:center;margin-bottom:12px}#cf-box.hidden,#cf-rpt.hidden{display:none}.btn{width:100%;padding:16px 18px;border-radius:18px;border:none;background:linear-gradient(135deg,var(--accent),#1f3edb 55%,#101b6b);color:#fff;font-size:15px;font-weight:900;cursor:pointer;transition:transform .18s,box-shadow .18s;letter-spacing:.3px;box-shadow:0 16px 34px rgba(49,87,255,.28)}.btn:hover{transform:translateY(-2px);box-shadow:0 20px 44px rgba(49,87,255,.34)}.btn:disabled{opacity:.56;cursor:not-allowed;transform:none;box-shadow:none}.err{color:var(--down);font-size:13px;margin-top:11px;text-align:center;font-weight:700;min-height:20px}.result{margin-top:24px;padding:22px;border-radius:22px;background:#f7faff;border:1.5px solid var(--line);display:none}.result.on{display:block;animation:slideUp .32s cubic-bezier(.34,1.56,.64,1)}.result .lbl{color:var(--t2);font-size:10px;text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;font-weight:900}.result .url{color:var(--ink);font-size:15px;font-weight:800;word-break:break-all;padding:14px 16px;background:#fff;border-radius:15px;border:1.5px solid var(--line);margin-bottom:16px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.result .act{display:flex;gap:10px}.result .act button{flex:1;padding:11px 12px;border-radius:14px;border:1.5px solid var(--line);background:#fff;color:var(--text);font-size:13px;font-weight:800;cursor:pointer;transition:.15s}.result .act button:hover{border-color:var(--accent);color:var(--accent);transform:translateY(-1px)}#qr-wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;margin-bottom:14px;padding:16px;background:#fff;border-radius:16px;border:1.5px solid var(--line)}#qr-wrap.hidden,#qr-text-row.hidden{display:none}.qr-caption{margin-top:10px;color:var(--t2);font-size:13px;font-weight:800;text-align:center;word-break:break-word}.qr-card-card{padding:20px;border-radius:20px;box-shadow:inset 0 0 0 1px var(--line)}.qr-card-compact{padding:10px}.qr-logo{max-width:42px;max-height:42px;margin-top:10px;border-radius:10px}
-.ann-wrap{position:fixed;left:22px;top:22px;z-index:30;width:min(390px,calc(100vw - 44px));max-width:none;margin:0;pointer-events:none}.msgs{display:none;gap:12px;flex-direction:column}.msgs.on{display:flex}.msg{--msg-accent:#3157ff;--msg-accent-soft:rgba(49,87,255,.12);--msg-icon:#eef3ff;position:relative;pointer-events:auto;border:1px solid rgba(127,145,170,.24);border-radius:20px;padding:16px 44px 22px 48px;background:linear-gradient(180deg,rgba(255,255,255,.94),rgba(247,250,255,.88));backdrop-filter:blur(20px);color:var(--text);font-size:13px;line-height:1.62;box-shadow:0 20px 48px rgba(28,59,118,.14),0 2px 8px rgba(15,23,42,.06);overflow:hidden;animation:toastIn .28s cubic-bezier(.22,1,.36,1)}.msg::after{content:"";position:absolute;left:0;top:14px;bottom:14px;width:4px;border-radius:0 99px 99px 0;background:linear-gradient(180deg,var(--msg-accent),color-mix(in srgb,var(--msg-accent) 45%,transparent))}.msg::before{content:"ℹ";position:absolute;left:16px;top:16px;width:22px;height:22px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:var(--msg-icon);color:var(--msg-accent);font-size:13px;font-weight:950;font-style:normal;box-shadow:inset 0 0 0 1px var(--msg-accent-soft)}.msg .mt{font-weight:950;margin-bottom:4px;color:var(--ink);letter-spacing:-.1px}.msg .mc{color:var(--t2);word-break:break-word}.msg .time{display:flex;align-items:center;justify-content:flex-end;gap:5px;margin-top:10px;color:var(--t3);font-size:11px;font-weight:700}.msg .close{position:absolute;right:12px;top:10px;width:28px;height:28px;border:none;border-radius:10px;background:transparent;color:var(--t3);font-size:22px;line-height:1;cursor:pointer;transition:background .16s,color .16s,transform .16s}.msg .close:hover{background:var(--msg-accent-soft);color:var(--msg-accent);transform:scale(1.04)}.msg .bar{position:absolute;left:48px;right:34px;bottom:9px;height:3px;border-radius:99px;background:rgba(100,116,139,.16);overflow:hidden}.msg .bar i{display:block;height:100%;width:100%;background:linear-gradient(90deg,var(--msg-accent),color-mix(in srgb,var(--msg-accent) 35%,transparent));animation:toastBar 8s linear forwards}.msg.success{--msg-accent:#16a36a;--msg-accent-soft:rgba(22,163,106,.13);--msg-icon:#e8fbf2}.msg.warn{--msg-accent:#d98705;--msg-accent-soft:rgba(217,135,5,.15);--msg-icon:#fff7df}.msg.danger{--msg-accent:#dd3b4a;--msg-accent-soft:rgba(221,59,74,.14);--msg-icon:#fff0f2}.msg.info{--msg-accent:#3157ff;--msg-accent-soft:rgba(49,87,255,.13);--msg-icon:#eef3ff}.msg.success::before{content:"✓"}.msg.warn::before{content:"!"}.msg.danger::before{content:"!"}.msg.info::before{content:"ℹ"}body[data-theme="dark"] .msg{background:linear-gradient(180deg,rgba(17,28,48,.92),rgba(12,22,39,.86));border-color:rgba(92,116,151,.42);box-shadow:0 22px 58px rgba(0,0,0,.36),0 0 0 1px rgba(255,255,255,.02)}body[data-theme="dark"] .msg .mt{color:#f8fbff}body[data-theme="dark"] .msg .mc{color:#bac7da}body[data-theme="dark"] .msg .time,body[data-theme="dark"] .msg .close{color:#8292aa}body[data-theme="dark"] .msg .bar{background:rgba(255,255,255,.11)}body[data-theme="dark"] .msg.info{--msg-accent:#7b9aff;--msg-accent-soft:rgba(123,154,255,.18);--msg-icon:rgba(123,154,255,.12)}body[data-theme="dark"] .msg.success{--msg-accent:#4ade80;--msg-accent-soft:rgba(74,222,128,.16);--msg-icon:rgba(74,222,128,.11)}body[data-theme="dark"] .msg.warn{--msg-accent:#fbbf24;--msg-accent-soft:rgba(251,191,36,.16);--msg-icon:rgba(251,191,36,.12)}body[data-theme="dark"] .msg.danger{--msg-accent:#fb7185;--msg-accent-soft:rgba(251,113,133,.17);--msg-icon:rgba(251,113,133,.12)}@keyframes toastIn{from{opacity:0;transform:translateY(-8px) scale(.98)}to{opacity:1;transform:none}}@keyframes toastOut{to{opacity:0;transform:translateY(-8px) scale(.98)}}@keyframes toastBar{from{transform:translateX(0)}to{transform:translateX(-100%)}}
-.status-card{width:100%;background:linear-gradient(180deg,rgba(255,255,255,.9),rgba(247,250,255,.86));border:1px solid rgba(255,255,255,.76);border-radius:30px;padding:28px 32px;box-shadow:var(--shadow);backdrop-filter:blur(18px);overflow:hidden;position:relative}.status-card::before{content:'STATUS';position:absolute;right:28px;top:18px;color:rgba(49,87,255,.09);font-size:56px;font-weight:950;letter-spacing:-3px}.status-head{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:18px;position:relative}.status-head h2{font-size:22px;color:var(--ink);letter-spacing:-.5px}.status-head p{font-size:13px;color:var(--t2);margin-top:8px;line-height:1.7}.range-tabs{display:flex;gap:8px;flex-wrap:wrap;position:relative;z-index:1}.range-tabs button{border:1.5px solid var(--line);background:rgba(255,255,255,.78);color:var(--t2);border-radius:999px;padding:8px 14px;font-weight:900;font-size:12px;cursor:pointer}.range-tabs button.on{background:var(--ink);color:#fff;border-color:var(--ink);box-shadow:0 12px 28px rgba(11,18,32,.18)}.uptime-row{background:rgba(232,240,252,.72);border:1px solid rgba(100,116,139,.14);border-radius:20px;padding:18px}.uptime-meta{display:flex;justify-content:space-between;gap:14px;align-items:center;margin-bottom:14px;flex-wrap:wrap}.svc-name{font-weight:950;color:var(--ink);font-size:15px}.status-pill{display:inline-flex;align-items:center;margin-left:8px;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:950;background:#dff8ea;color:#087445}.status-pill.degraded{background:#fff0c7;color:#9a5b00}.uptime-stats{display:flex;gap:18px;flex-wrap:wrap;color:var(--t2);font-size:12px}.uptime-stats b{color:var(--ink)}.bar-track{display:grid;grid-template-columns:repeat(60,1fr);gap:2px;height:36px;align-items:stretch}.u-bar{border-radius:4px;background:var(--ok);min-width:3px}.u-bar.slow{background:var(--slow)}.u-bar.down{background:var(--down)}.u-bar.unknown{background:#cbd5e1;opacity:.7}.status-legend{display:flex;gap:14px;margin-top:12px;color:var(--t3);font-size:11px;align-items:center}.lg{display:inline-flex;align-items:center;gap:5px}.sw{width:10px;height:10px;border-radius:3px;display:inline-block}.sw.ok{background:var(--ok)}.sw.slow{background:var(--slow)}.sw.down{background:var(--down)}
-.overlay{display:none;position:fixed;inset:0;z-index:20;background:rgba(15,23,42,.55);align-items:center;justify-content:center;backdrop-filter:blur(6px)}.overlay.on{display:flex;animation:fadeIn .2s}.modal{background:#fff;border-radius:26px;padding:34px;max-width:460px;width:90%;box-shadow:0 25px 70px rgba(0,0,0,.24)}.modal h3{margin-bottom:22px;color:var(--ink);font-size:20px;font-weight:900}.modal .btn-row{display:flex;gap:12px;margin-top:20px}.modal .btn-row .btn{padding:12px;font-size:14px}.modal .btn-row .btn-cancel{background:#eef2f7;color:var(--t2);box-shadow:none}footer{position:relative;z-index:2;text-align:center;padding:12px 20px 28px;color:var(--t3);font-size:12px;display:flex;align-items:center;justify-content:center;gap:8px}footer a{color:var(--accent);text-decoration:none;font-weight:800}.sep{opacity:.4}
-body[data-theme="dark"]{--bg:#07101e;--paper:#0c1627;--card:#111c30;--text:#e8eef8;--t2:#a8b4c7;--t3:#65758d;--line:#26354d;--input-bg:#0c1627;--ink:#f8fbff;--shadow:0 20px 70px rgba(0,0,0,.38)}body[data-theme="dark"] .bg-default{background:linear-gradient(135deg,#040914 0%,#07101e 52%,#0d1b2f 100%)}body[data-theme="dark"] #bg-img,body[data-theme="dark"] #bg-vid{opacity:.42}body[data-theme="dark"] .bg-custom::after{background:linear-gradient(135deg,rgba(4,9,20,.58),rgba(7,16,30,.72))}body[data-theme="dark"] .bg-default::before{background:linear-gradient(115deg,transparent 0 18%,rgba(71,110,255,.13) 18% 18.4%,transparent 18.4% 36%,rgba(0,167,200,.1) 36% 36.35%,transparent 36.35%)}body[data-theme="dark"] .card,body[data-theme="dark"] .status-card,body[data-theme="dark"] .modal{background:linear-gradient(180deg,rgba(17,28,48,.94),rgba(12,22,39,.9));border-color:#26354d}body[data-theme="dark"] .privacy,body[data-theme="dark"] .result,body[data-theme="dark"] #qr-wrap,body[data-theme="dark"] .result .url,body[data-theme="dark"] .result .act button,body[data-theme="dark"] .fld input,body[data-theme="dark"] .fld select{background:#0c1627;border-color:#26354d;color:#e8eef8}body[data-theme="dark"] .msg{background:rgba(12,22,39,.82);border-color:#26354d}body[data-theme="dark"] .uptime-row{background:rgba(12,22,39,.72);border-color:#26354d}body[data-theme="dark"] .range-tabs button{background:#0c1627;border-color:#26354d;color:#a8b4c7}body[data-theme="dark"] .range-tabs button.on{background:#e8eef8;color:#07101e}
-@keyframes slideUp{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}@keyframes fadeIn{from{opacity:0}to{opacity:1}}@media(max-width:760px){.pub-shell{padding:86px 16px 18px}.wrap::before{left:18px}.card{padding:30px 22px;border-radius:28px}.row{flex-direction:column;gap:0}.status-card{padding:22px 18px}.status-head{flex-direction:column}.bar-track{height:28px}.uptime-stats{gap:10px}.result .act{flex-direction:column}.tools{left:16px;right:16px;justify-content:flex-end;flex-wrap:wrap}}
+html{scroll-behavior:smooth}
+body{
+  font-family:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Noto Sans SC',sans-serif;
+  background:var(--bg);color:var(--t1);min-height:100vh;-webkit-font-smoothing:antialiased;
+  overflow-x:hidden;line-height:1.5;
+}
+.bg-default{
+  position:fixed;inset:0;z-index:0;pointer-events:none;
+  background:
+    radial-gradient(900px 520px at 14% -8%,rgba(37,99,235,.09),transparent 60%),
+    radial-gradient(760px 480px at 88% 4%,rgba(14,165,233,.07),transparent 58%),
+    linear-gradient(180deg,var(--bg) 0%,var(--bg-subtle) 100%);
+}
+.bg-default::after{
+  content:'';position:absolute;inset:0;
+  background-image:radial-gradient(var(--line) 1px,transparent 1px);
+  background-size:28px 28px;opacity:.45;
+  mask-image:radial-gradient(ellipse 75% 65% at 50% 15%,#000 30%,transparent 100%);
+  -webkit-mask-image:radial-gradient(ellipse 75% 65% at 50% 15%,#000 30%,transparent 100%);
+}
+body[data-theme="dark"] .bg-default{
+  background:
+    radial-gradient(900px 520px at 14% -8%,rgba(59,130,246,.14),transparent 60%),
+    radial-gradient(760px 480px at 88% 4%,rgba(14,165,233,.09),transparent 58%),
+    linear-gradient(180deg,var(--bg) 0%,var(--bg-subtle) 100%);
+}
+body[data-theme="dark"] .bg-default::after{opacity:.28}
+.bg-custom{position:fixed;inset:0;z-index:0;overflow:hidden;display:none}
+#bg-img,#bg-vid{width:100%;height:100%;object-fit:cover;opacity:.52;display:none}
+.bg-custom::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(246,247,251,.58),rgba(246,247,251,.78))}
+body[data-theme="dark"] #bg-img,body[data-theme="dark"] #bg-vid{opacity:.36}
+body[data-theme="dark"] .bg-custom::after{background:linear-gradient(180deg,rgba(9,13,22,.64),rgba(9,13,22,.82))}
 
-/* Route-signal motion system: subtle, lightweight, reduced-motion aware. */
-:root{--motion-ease:cubic-bezier(.22,1,.36,1);--motion-pop:cubic-bezier(.34,1.56,.64,1);--signal:rgba(49,87,255,.46);--signal2:rgba(0,167,200,.38)}
-.signal-field{position:fixed;inset:0;z-index:1;pointer-events:none;overflow:hidden;opacity:.78}.signal-field::before,.signal-field::after{content:'';position:absolute;left:-18%;right:-18%;height:1px;background:linear-gradient(90deg,transparent,var(--signal),var(--signal2),transparent);transform:rotate(-7deg);animation:signalDrift 9s var(--motion-ease) infinite}.signal-field::before{top:24%;animation-delay:-2s}.signal-field::after{top:68%;animation-duration:12s;opacity:.58}.signal-dot{position:absolute;width:6px;height:6px;border-radius:999px;background:var(--accent2);box-shadow:0 0 0 8px rgba(0,167,200,.12),0 0 24px rgba(0,167,200,.45);offset-path:path('M -80 420 C 260 140, 520 720, 1220 260');animation:packetRoute 8s var(--motion-ease) infinite}.signal-dot:nth-child(2){animation-delay:-2.8s;offset-path:path('M -60 180 C 280 380, 650 80, 1200 520');background:var(--accent);box-shadow:0 0 0 8px rgba(49,87,255,.12),0 0 24px rgba(49,87,255,.42)}.signal-dot:nth-child(3){animation-delay:-5.1s;animation-duration:10s;opacity:.72}.card,.status-card,.msg,.modal{animation:routeIn .56s var(--motion-ease) both}.status-card{animation-delay:.08s}.brand-icon{animation:nodePulse 5s ease-in-out infinite}.brand h1{background:linear-gradient(90deg,var(--ink),var(--accent),var(--ink));background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:titleScan 7s ease-in-out infinite}.fld,.privacy,#captcha-panel,.btn,.result .act button{transition:transform .18s var(--motion-ease),box-shadow .18s var(--motion-ease),border-color .18s var(--motion-ease),background .18s var(--motion-ease)}.fld:focus-within{transform:translateY(-1px)}.btn{position:relative;overflow:hidden}.btn::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.34),transparent);transform:translateX(-120%);transition:transform .7s var(--motion-ease)}.btn:hover::after{transform:translateX(120%)}.u-bar{transform-origin:bottom;animation:barRise .42s var(--motion-pop) both}.u-bar:nth-child(3n){animation-delay:.03s}.u-bar:nth-child(5n){animation-delay:.06s}.result.on{animation:routeIn .46s var(--motion-pop) both}.is-revealed{animation:routeIn .56s var(--motion-ease) both}
-@keyframes routeIn{from{opacity:0;transform:translateY(18px) scale(.985);filter:blur(8px)}to{opacity:1;transform:none;filter:blur(0)}}@keyframes signalDrift{0%{transform:translateX(-8%) rotate(-7deg);opacity:.2}45%{opacity:.8}100%{transform:translateX(8%) rotate(-7deg);opacity:.2}}@keyframes packetRoute{0%{offset-distance:0%;opacity:0;transform:scale(.7)}10%,82%{opacity:1}100%{offset-distance:100%;opacity:0;transform:scale(1.15)}}@keyframes nodePulse{0%,100%{transform:translateY(0);box-shadow:0 18px 42px rgba(49,87,255,.28)}50%{transform:translateY(-2px);box-shadow:0 22px 54px rgba(0,167,200,.28)}}@keyframes titleScan{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}@keyframes barRise{from{transform:scaleY(.18);opacity:.4}to{transform:scaleY(1);opacity:1}}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}.signal-field{display:none!important}.brand h1{color:var(--ink);background:none}}
+/* Top Navigation */
+.topbar{
+  position:sticky;top:0;z-index:30;
+  border-bottom:1px solid color-mix(in srgb,var(--line) 72%,transparent);
+  background:color-mix(in srgb,var(--surface) 80%,transparent);
+  backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+}
+.topbar-inner{
+  max-width:960px;margin:0 auto;padding:12px 24px;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+}
+.nav-brand{
+  display:inline-flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink);
+  font-weight:800;font-size:16px;letter-spacing:-.02em;
+}
+.nav-mark{
+  width:32px;height:32px;border-radius:10px;
+  background:var(--ink);color:var(--surface);
+  display:grid;place-items:center;flex-shrink:0;
+  box-shadow:0 4px 12px rgba(15,23,42,.15);
+}
+body[data-theme="dark"] .nav-mark{background:var(--accent);color:#fff}
+.ver-pill{
+  font-size:11px;font-weight:700;font-family:var(--mono);
+  color:var(--t3);background:var(--surface-2);border:1px solid var(--line);
+  padding:2px 8px;border-radius:999px;display:none;
+}
+.ver-pill.on{display:inline-flex}
+.nav-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.nav-btn{
+  height:34px;padding:0 12px;border-radius:9px;
+  border:1px solid var(--line);background:var(--surface);color:var(--t2);
+  font-size:12px;font-weight:650;cursor:pointer;text-decoration:none;
+  display:inline-flex;align-items:center;gap:6px;transition:all .15s;
+}
+.nav-btn:hover{border-color:var(--line-strong);color:var(--ink);background:var(--surface-2)}
+select.tool-select{
+  height:34px;padding:0 12px;border-radius:9px;
+  border:1px solid var(--line);background:var(--surface);color:var(--t1);
+  font-size:12px;font-weight:650;outline:none;cursor:pointer;transition:all .15s;
+}
+select.tool-select:hover{border-color:var(--line-strong)}
+select.tool-select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-ring)}
+select.tool-select option{background:var(--surface);color:var(--t1)}
 
+/* Main Shell */
+.pub-shell{
+  position:relative;z-index:2;max-width:860px;margin:0 auto;
+  padding:36px 24px 32px;display:flex;flex-direction:column;gap:24px;
+}
+
+/* Announcements */
+.ann-wrap{display:none}
+.ann-wrap.on{display:block}
+.msgs{display:flex;flex-direction:column;gap:10px}
+.msg{
+  --msg-accent:var(--accent);--msg-soft:var(--accent-soft);
+  position:relative;display:flex;align-items:flex-start;gap:12px;
+  padding:14px 40px 14px 16px;border-radius:var(--r-md);
+  background:var(--surface);border:1px solid var(--line);
+  border-left:3px solid var(--msg-accent);box-shadow:var(--shadow-sm);
+  animation:fadeUp .24s ease;
+}
+.msg.success{--msg-accent:var(--ok);--msg-soft:var(--ok-soft)}
+.msg.warn{--msg-accent:var(--slow);--msg-soft:var(--slow-soft)}
+.msg.danger{--msg-accent:var(--down);--msg-soft:var(--down-soft)}
+.msg-dot{
+  width:22px;height:22px;border-radius:7px;flex-shrink:0;margin-top:1px;
+  background:var(--msg-soft);color:var(--msg-accent);
+  display:grid;place-items:center;font-size:12px;font-weight:800;
+}
+.msg-body{flex:1;min-width:0}
+.msg .mt{font-size:13px;font-weight:750;color:var(--ink);margin-bottom:2px}
+.msg .mc{font-size:13px;color:var(--t2);line-height:1.55;word-break:break-word}
+.msg .close{
+  position:absolute;top:10px;right:10px;width:26px;height:26px;border-radius:7px;
+  border:none;background:transparent;color:var(--t3);font-size:18px;line-height:1;
+  cursor:pointer;display:grid;place-items:center;transition:background .15s,color .15s;
+}
+.msg .close:hover{background:var(--surface-2);color:var(--ink)}
+
+/* Hero Header */
+.hero{text-align:center;padding:8px 0 4px}
+.hero h1{
+  font-size:clamp(30px,5vw,44px);font-weight:850;color:var(--ink);
+  letter-spacing:-.035em;line-height:1.12;margin-bottom:10px;
+}
+.hero .sub{
+  font-size:15px;color:var(--t2);max-width:520px;margin:0 auto 18px;line-height:1.6;
+}
+.trust-row{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}
+.trust-chip{
+  display:inline-flex;align-items:center;gap:6px;
+  font-size:12px;font-weight:600;color:var(--t2);
+  padding:5px 11px;border-radius:999px;
+  background:color-mix(in srgb,var(--surface) 88%,transparent);
+  border:1px solid var(--line);
+}
+.trust-chip svg{color:var(--accent);flex-shrink:0}
+
+/* Main Workbench Card */
+.card{
+  background:color-mix(in srgb,var(--surface) 95%,transparent);
+  border:1px solid var(--line);border-radius:var(--r-xl);
+  padding:28px;box-shadow:var(--shadow-lg);
+  backdrop-filter:blur(16px);
+}
+.url-bar{display:flex;gap:10px;align-items:stretch;margin-bottom:18px}
+.url-input-wrap{flex:1;position:relative}
+.url-input-wrap input{
+  width:100%;height:50px;padding:0 16px 0 42px;
+  border-radius:var(--r-md);border:1.5px solid var(--line);
+  background:var(--surface-2);color:var(--ink);
+  font-size:15px;outline:none;transition:border-color .15s,box-shadow .15s,background .15s;
+}
+.url-input-wrap input:focus{
+  border-color:var(--accent);background:var(--surface);
+  box-shadow:0 0 0 4px var(--accent-ring);
+}
+.url-input-wrap input::placeholder{color:var(--t3)}
+.url-icon{
+  position:absolute;left:14px;top:50%;transform:translateY(-50%);
+  color:var(--t3);pointer-events:none;display:flex;
+}
+.btn{
+  height:50px;padding:0 24px;border-radius:var(--r-md);border:none;
+  background:var(--accent);color:#fff;font-size:14px;font-weight:750;
+  cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  transition:background .15s,transform .15s,box-shadow .15s;
+  box-shadow:0 8px 20px -6px rgba(37,99,235,.45);
+}
+.btn:hover{background:var(--accent-hover);transform:translateY(-1px)}
+.btn:active{transform:translateY(0)}
+.btn:disabled{opacity:.55;cursor:not-allowed;transform:none;box-shadow:none}
+
+/* Options Grid */
+.opts-box{
+  background:var(--surface-2);border:1px solid var(--line);
+  border-radius:var(--r-lg);padding:18px;margin-bottom:16px;
+}
+.opts-head{
+  display:flex;align-items:center;justify-content:space-between;
+  margin-bottom:14px;font-size:12px;font-weight:750;color:var(--t2);
+  text-transform:uppercase;letter-spacing:.06em;
+}
+.opts-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.fld{display:flex;flex-direction:column;gap:6px}
+.fld.hidden{display:none}
+.fld label{font-size:12px;font-weight:650;color:var(--t2)}
+.fld input,.fld select{
+  width:100%;height:40px;padding:0 12px;border-radius:var(--r-sm);
+  border:1px solid var(--line);background:var(--surface);color:var(--ink);
+  font-size:13px;outline:none;transition:border-color .15s,box-shadow .15s;
+}
+.fld input:focus,.fld select:focus{
+  border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-ring);
+}
+.fld input::placeholder{color:var(--t3)}
+.opts-footer{
+  display:flex;align-items:center;justify-content:space-between;
+  gap:14px;flex-wrap:wrap;margin-top:14px;padding-top:14px;
+  border-top:1px solid var(--line);
+}
+.check-item{
+  display:inline-flex;align-items:center;gap:8px;
+  font-size:13px;font-weight:550;color:var(--t2);cursor:pointer;user-select:none;
+}
+.check-item input[type=checkbox]{
+  width:17px;height:17px;accent-color:var(--accent);cursor:pointer;flex-shrink:0;
+}
+.check-item a{color:var(--accent);text-decoration:none;font-weight:650}
+.check-item a:hover{text-decoration:underline}
+.privacy.hidden{display:none}
+#qr-text-row{margin-top:12px}
+#qr-text-row.hidden{display:none}
+
+/* Captcha Panel */
+#captcha-panel{
+  display:none;margin-bottom:16px;padding:16px;
+  border:1px solid var(--line);border-radius:var(--r-lg);
+  background:var(--surface-2);
+}
+#captcha-panel.on{display:block}
+.captcha-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+.captcha-copy{display:flex;align-items:center;gap:10px}
+.captcha-mark{
+  width:32px;height:32px;border-radius:9px;background:var(--accent-soft);color:var(--accent);
+  display:grid;place-items:center;flex-shrink:0;
+}
+.captcha-title{font-size:13px;font-weight:750;color:var(--ink)}
+.captcha-desc{font-size:12px;color:var(--t2);margin-top:1px}
+.captcha-badge{
+  font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;
+  background:var(--accent-soft);color:var(--accent);white-space:nowrap;
+}
+.captcha-badge.ok{background:var(--ok-soft);color:var(--ok)}
+.captcha-badge.warn{background:var(--slow-soft);color:var(--slow)}
+.cap-widget-wrap{display:none;margin-top:10px}
+.cap-widget-wrap cap-widget{
+  display:block;
+  --cap-background:var(--surface);--cap-border-color:var(--line);
+  --cap-border-radius:12px;--cap-color:var(--ink);
+  --cap-checkbox-background:var(--surface-2);--cap-checkbox-border-color:var(--line-strong);
+  --cap-spinner-color:var(--accent);--cap-checkmark-color:var(--ok);
+  color-scheme:light dark;
+}
+#captcha-panel.need-cap .cap-widget-wrap{display:block}
+#cf-box,#cf-rpt{display:flex;justify-content:center;margin-top:10px}
+#cf-box.hidden,#cf-rpt.hidden{display:none}
+
+.err{
+  color:var(--down);font-size:13px;font-weight:600;
+  text-align:center;min-height:20px;margin-top:6px;
+}
+
+/* Result Panel */
+.result{
+  display:none;margin-top:20px;padding:22px;
+  border-radius:var(--r-lg);background:var(--surface-2);
+  border:1px solid color-mix(in srgb,var(--accent) 28%,var(--line));
+}
+.result.on{display:block;animation:fadeUp .28s ease}
+.result-top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px;align-items:center}
+.result-top.no-qr{grid-template-columns:minmax(0,1fr)}
+.result .lbl{
+  font-size:11px;font-weight:750;text-transform:uppercase;letter-spacing:.06em;
+  color:var(--t3);margin-bottom:6px;
+}
+.result .url{
+  font-family:var(--mono);font-size:16px;font-weight:700;color:var(--ink);
+  word-break:break-all;padding:12px 14px;border-radius:var(--r-sm);
+  background:var(--surface);border:1px solid var(--line);margin-bottom:12px;
+}
+.result .url.manage-url{font-size:12px;font-weight:500;color:var(--t2)}
+.result .act{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+.result .act button{
+  height:36px;padding:0 13px;border-radius:9px;
+  border:1px solid var(--line);background:var(--surface);color:var(--t1);
+  font-size:12px;font-weight:700;cursor:pointer;
+  display:inline-flex;align-items:center;gap:6px;transition:all .15s;
+}
+.result .act button:first-child{
+  background:var(--ink);color:var(--surface);border-color:var(--ink);
+}
+body[data-theme="dark"] .result .act button:first-child{background:var(--accent);color:#fff;border-color:var(--accent)}
+.result .act button:hover{border-color:var(--accent);color:var(--accent);transform:translateY(-1px)}
+.result .act button:first-child:hover{color:var(--surface);opacity:.92}
+body[data-theme="dark"] .result .act button:first-child:hover{color:#fff}
+
+#qr-wrap{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:14px;background:#fff;border-radius:var(--r-md);
+  border:1px solid var(--line);min-width:168px;
+}
+#qr-wrap.hidden{display:none}
+.qr-caption{margin-top:8px;color:#475569;font-size:12px;font-weight:700;text-align:center;max-width:160px;word-break:break-word}
+.qr-card-card{padding:18px;border-radius:18px;box-shadow:0 8px 20px rgba(15,23,42,.08)}
+.qr-card-compact{padding:8px}
+.qr-logo{max-width:34px;max-height:34px;margin-top:8px;border-radius:8px}
+
+/* Service Availability Card */
+.status-card{
+  background:color-mix(in srgb,var(--surface) 95%,transparent);
+  border:1px solid var(--line);border-radius:var(--r-xl);
+  padding:24px 28px;box-shadow:var(--shadow-md);backdrop-filter:blur(16px);
+}
+.status-head{
+  display:flex;justify-content:space-between;align-items:center;
+  gap:16px;flex-wrap:wrap;margin-bottom:18px;
+}
+.status-title-row{display:flex;align-items:center;gap:10px}
+.status-dot{
+  width:9px;height:9px;border-radius:50%;background:var(--ok);
+  box-shadow:0 0 0 4px var(--ok-soft);
+}
+.status-dot.degraded{background:var(--slow);box-shadow:0 0 0 4px var(--slow-soft)}
+.status-head h2{font-size:16px;font-weight:800;color:var(--ink);letter-spacing:-.01em}
+.status-head p{font-size:12px;color:var(--t3);margin-top:3px}
+.range-tabs{
+  display:inline-flex;padding:3px;border-radius:10px;
+  background:var(--surface-2);border:1px solid var(--line);gap:2px;
+}
+.range-tabs button{
+  border:none;background:transparent;color:var(--t2);
+  border-radius:7px;padding:5px 12px;font-weight:700;font-size:12px;
+  font-family:var(--mono);cursor:pointer;transition:all .15s;
+}
+.range-tabs button.on{
+  background:var(--surface);color:var(--ink);
+  box-shadow:var(--shadow-sm);
+}
+.uptime-meta{
+  display:flex;justify-content:space-between;align-items:center;
+  gap:12px;flex-wrap:wrap;margin-bottom:12px;
+}
+.svc-name{font-weight:750;color:var(--ink);font-size:14px}
+.status-pill{
+  display:inline-flex;align-items:center;margin-left:8px;
+  border-radius:999px;padding:3px 9px;font-size:11px;font-weight:750;
+  background:var(--ok-soft);color:var(--ok);
+}
+.status-pill.degraded{background:var(--slow-soft);color:var(--slow)}
+.uptime-stats{display:flex;gap:16px;flex-wrap:wrap;color:var(--t3);font-size:12px}
+.uptime-stats b{color:var(--ink);font-family:var(--mono);font-weight:700}
+.bar-track{
+  display:grid;grid-template-columns:repeat(60,1fr);gap:3px;height:32px;
+  padding:4px 0;
+}
+.u-bar{
+  border-radius:3px;background:var(--ok);min-width:2px;
+  transition:transform .14s,opacity .14s;
+}
+.u-bar:hover{transform:scaleY(1.18);opacity:.85}
+.u-bar.slow{background:var(--slow)}
+.u-bar.down{background:var(--down)}
+.u-bar.unknown{background:var(--line);opacity:.85}
+.status-legend{
+  display:flex;justify-content:space-between;align-items:center;
+  flex-wrap:wrap;gap:10px;margin-top:10px;color:var(--t3);font-size:11px;
+}
+.legend-group{display:flex;gap:14px;align-items:center}
+.lg{display:inline-flex;align-items:center;gap:5px}
+.sw{width:8px;height:8px;border-radius:2px;display:inline-block}
+.sw.ok{background:var(--ok)}.sw.slow{background:var(--slow)}.sw.down{background:var(--down)}
+
+/* Footer */
+footer{
+  position:relative;z-index:2;max-width:860px;margin:0 auto;
+  padding:8px 24px 36px;display:flex;align-items:center;justify-content:space-between;
+  flex-wrap:wrap;gap:12px;color:var(--t3);font-size:12px;
+}
+footer a{color:var(--t2);text-decoration:none;font-weight:600}
+footer a:hover{color:var(--accent)}
+.foot-links{display:flex;align-items:center;gap:14px}
+
+/* Modal */
+.overlay{
+  display:none;position:fixed;inset:0;z-index:50;
+  background:rgba(9,13,22,.56);align-items:center;justify-content:center;
+  padding:20px;backdrop-filter:blur(6px);
+}
+.overlay.on{display:flex;animation:fadeIn .18s ease}
+.modal{
+  background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--r-xl);padding:28px;max-width:460px;width:100%;
+  box-shadow:var(--shadow-lg);
+}
+.modal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+.modal h3{font-size:18px;font-weight:800;color:var(--ink)}
+.modal-close{
+  width:30px;height:30px;border-radius:8px;border:none;background:transparent;
+  color:var(--t3);font-size:20px;cursor:pointer;display:grid;place-items:center;
+}
+.modal-close:hover{background:var(--surface-2);color:var(--ink)}
+.modal .fld{margin-bottom:14px}
+.modal .btn-row{display:flex;gap:10px;margin-top:18px}
+.modal .btn-row .btn{flex:1;height:42px;font-size:13px}
+.modal .btn-row .btn-cancel{
+  background:var(--surface-2);color:var(--t2);border:1px solid var(--line);box-shadow:none;
+}
+.modal .btn-row .btn-cancel:hover{background:var(--line);color:var(--ink)}
+#rok{
+  display:none;color:var(--ok);text-align:center;
+  margin-top:10px;font-size:13px;font-weight:700;
+}
+
+@keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+@media(max-width:720px){
+  .topbar-inner{padding:10px 16px}
+  .pub-shell{padding:24px 16px 24px}
+  .card{padding:20px}
+  .url-bar{flex-direction:column}
+  .opts-grid{grid-template-columns:1fr}
+  .result-top{grid-template-columns:1fr}
+  #qr-wrap{width:100%}
+  .status-card{padding:20px}
+  .bar-track{gap:2px;height:26px}
+  footer{padding:8px 16px 28px;flex-direction:column;text-align:center}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 </head>
 <body>
-<div class="tools"><select id="theme" class="tool-select" onchange="setTheme(this.value)"><option value="system">跟随系统 / System</option><option value="light">浅色 / Light</option><option value="dark">深色 / Dark</option></select><select id="lang" class="tool-select" onchange="setLang(this.value)"><option value="zh">中文</option><option value="en">English</option></select></div>
-<div class="bg-default"></div>
-<div class="signal-field" aria-hidden="true"><i class="signal-dot"></i><i class="signal-dot"></i><i class="signal-dot"></i></div>
-<div class="bg-custom" id="bg-custom">
+<div class="bg-default" aria-hidden="true"></div>
+<div class="bg-custom" id="bg-custom" aria-hidden="true">
   <img id="bg-img" alt="">
   <video id="bg-vid" muted loop playsinline></video>
 </div>
 
-<main class="pub-shell">
-  <section class="ann-wrap"><div id="msgs" class="msgs"></div></section>
-  <div class="wrap">
-  <div class="card">
-    <div class="brand">
-      <div class="brand-icon">🔗</div>
-      <h1>Shortlink</h1>
-      <p class="sub">粘贴长链接，即刻生成短链</p>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="nav-brand" href="/">
+      <span class="nav-mark" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+      </span>
+      <span>Shortlink</span>
+      <span id="ver" class="ver-pill"></span>
+    </a>
+    <div class="nav-right">
+      <button type="button" class="nav-btn" id="nav-report-btn" onclick="rp()">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+        <span id="nav-report-label">举报短链</span>
+      </button>
+      <a class="nav-btn" id="nav-help-link" href="/help" target="_blank">隐私与免责</a>
+      <select id="theme" class="tool-select" aria-label="Theme" onchange="setTheme(this.value)">
+        <option value="system">跟随系统 / System</option>
+        <option value="light">浅色 / Light</option>
+        <option value="dark">深色 / Dark</option>
+      </select>
+      <select id="lang" class="tool-select" aria-label="Language" onchange="setLang(this.value)">
+        <option value="zh">中文</option>
+        <option value="en">English</option>
+      </select>
     </div>
+  </div>
+</header>
 
-    <div class="fld"><label>目标链接</label><input type="url" id="u" placeholder="https://example.com/your-long-url" autocomplete="off"></div>
-    <div class="row">
-      <div class="fld"><label>自定义后缀</label><input type="text" id="c" placeholder="可选，4-32位" maxlength="32"></div>
-      <div class="fld"><label>访问密码</label><input type="password" id="p" placeholder="可选"></div>
+<main class="pub-shell">
+  <section class="ann-wrap" id="ann-wrap"><div id="msgs" class="msgs"></div></section>
+
+  <section class="hero">
+    <h1 id="hero-title">极简、加密的短链服务</h1>
+    <p class="sub" id="hero-sub">粘贴长链接，一键生成可加密、可设定有效期或阅后即焚的安全短链。</p>
+    <div class="trust-row">
+      <span class="trust-chip" id="chip-enc"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>AES-256-GCM 加密存储</span></span>
+      <span class="trust-chip" id="chip-priv"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>无第三方追踪</span></span>
+      <span class="trust-chip" id="chip-once"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span>支持过期与阅后即焚</span></span>
     </div>
-    <div class="row">
-      <div class="fld"><label>有效期</label><select id="t"></select></div>
-      <div class="fld"><label>&nbsp;</label><div class="once-wrap"><label class="once-label"><input type="checkbox" id="o"> 一次性链接</label></div></div>
-    </div>
-    <div class="fld hidden" id="qr-text-row"><label>二维码文字</label><input type="text" id="qt" maxlength="120" placeholder="可选，显示在二维码下方"></div>
-    <div class="privacy">
-      <input type="checkbox" id="pr">
-      <span>我已阅读并同意 <a href="/help" target="_blank">隐私规则与免责声明</a></span>
-    </div>
-    <div id="captcha-panel"><div class="captcha-head"><div class="captcha-copy"><div class="captcha-mark">✦</div><div><div class="captcha-title" id="captcha-title">安全验证</div><div class="captcha-desc" id="captcha-desc">在您生成短链时，可能需要验证一下以保证您不是机器人。</div></div></div><span class="captcha-badge" id="captcha-badge">待验证</span></div><div class="cap-widget-wrap" id="cap-wrap"><cap-widget id="cap-widget"></cap-widget></div><div id="cf-box" class="hidden"><div class="cf-turnstile" id="cf-widget"></div></div></div>
-    <button class="btn" id="sb" onclick="go()">生成短链 →</button>
-    <div class="err" id="er"></div>
+  </section>
+
+  <section class="card">
+    <form id="create-form" onsubmit="event.preventDefault();go()">
+      <div class="url-bar">
+        <div class="url-input-wrap">
+          <span class="url-icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          </span>
+          <input type="url" id="u" placeholder="https://example.com/your-long-url" autocomplete="off" aria-label="Target URL">
+        </div>
+        <button class="btn" id="sb" type="submit">生成短链 →</button>
+      </div>
+
+      <div class="opts-box">
+        <div class="opts-head"><span id="opts-heading">链接选项</span></div>
+        <div class="opts-grid">
+          <div class="fld" id="custom-row"><label for="c" id="lbl-custom">自定义后缀</label><input type="text" id="c" placeholder="可选，4-32位字母数字" maxlength="32" autocomplete="off"></div>
+          <div class="fld"><label for="p" id="lbl-pass">访问密码</label><input type="password" id="p" placeholder="可选" autocomplete="new-password"></div>
+          <div class="fld"><label for="t" id="lbl-ttl">有效期</label><select id="t"></select></div>
+        </div>
+        <div class="fld hidden" id="qr-text-row"><label for="qt" id="lbl-qr">二维码文字</label><input type="text" id="qt" maxlength="120" placeholder="可选，显示在二维码下方"></div>
+        <div class="opts-footer">
+          <label class="check-item"><input type="checkbox" id="o"><span id="lbl-once">一次性链接（访问一次后自动失效）</span></label>
+          <label class="check-item privacy" id="privacy-row"><input type="checkbox" id="pr"><span id="lbl-privacy">我已阅读并同意 <a href="/help" target="_blank">隐私规则与免责声明</a></span></label>
+        </div>
+      </div>
+
+      <div id="captcha-panel">
+        <div class="captcha-head">
+          <div class="captcha-copy">
+            <div class="captcha-mark" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            </div>
+            <div>
+              <div class="captcha-title" id="captcha-title">安全验证</div>
+              <div class="captcha-desc" id="captcha-desc">生成短链前需要完成轻量验证，防止恶意滥用。</div>
+            </div>
+          </div>
+          <span class="captcha-badge" id="captcha-badge">待验证</span>
+        </div>
+        <div class="cap-widget-wrap" id="cap-wrap"><cap-widget id="cap-widget"></cap-widget></div>
+        <div id="cf-box" class="hidden"><div class="cf-turnstile" id="cf-widget"></div></div>
+      </div>
+
+      <div class="err" id="er" role="alert"></div>
+    </form>
 
     <div class="result" id="rs">
-      <div class="lbl">你的短链</div>
-      <div class="url" id="ru"></div>
-      <div class="lbl" id="ml" style="display:none">管理链接（只显示一次，请保存）</div>
-      <div class="url" id="mu" style="display:none;font-size:12px"></div>
-      <div id="qr-wrap"><div id="qr"></div><div id="qr-cap" class="qr-caption"></div><img id="qr-logo" class="qr-logo" alt="" style="display:none"></div>
-      <div class="act">
-        <button onclick="cp()">📋 复制链接</button>
-        <button onclick="cm()">🔐 复制管理</button>
-        <button onclick="rp()">🚩 举报</button>
-        <button onclick="rsf()">🔄 再创一个</button>
+      <div class="result-top" id="rs-top">
+        <div>
+          <div class="lbl" id="lbl-result">你的短链</div>
+          <div class="url" id="ru"></div>
+          <div class="lbl" id="ml" style="display:none">管理链接（仅显示一次，请妥善保存）</div>
+          <div class="url manage-url" id="mu" style="display:none"></div>
+          <div class="act">
+            <button type="button" id="act-copy" onclick="cp(this)">复制链接</button>
+            <button type="button" id="act-manage" onclick="cm(this)">复制管理链接</button>
+            <button type="button" id="act-report" onclick="rp()">举报</button>
+            <button type="button" id="act-again" onclick="rsf()">再创一个</button>
+          </div>
+        </div>
+        <div id="qr-wrap">
+          <div id="qr"></div>
+          <div id="qr-cap" class="qr-caption"></div>
+          <img id="qr-logo" class="qr-logo" alt="" style="display:none">
+        </div>
       </div>
     </div>
-  </div>
-  </div>
+  </section>
 
   <section class="status-card" id="status-card">
     <div class="status-head">
-      <div><h2>服务可用性</h2><p>综合 API、数据库和缓存健康状态，展示最近 1h / 24h / 30d 的可用性概览。</p></div>
-      <div class="range-tabs"><button data-range="1h" class="on" onclick="setStatusRange('1h')">1h</button><button data-range="24h" onclick="setStatusRange('24h')">24h</button><button data-range="30d" onclick="setStatusRange('30d')">30d</button></div>
+      <div>
+        <div class="status-title-row">
+          <span class="status-dot" id="status-dot"></span>
+          <h2 id="status-title">服务可用性</h2>
+        </div>
+        <p id="status-desc">基于最近真实健康检查采样，展示 1h / 24h / 30d 可用性概览。</p>
+      </div>
+      <div class="range-tabs">
+        <button type="button" data-range="1h" class="on" onclick="setStatusRange('1h')">1h</button>
+        <button type="button" data-range="24h" onclick="setStatusRange('24h')">24h</button>
+        <button type="button" data-range="30d" onclick="setStatusRange('30d')">30d</button>
+      </div>
     </div>
-    <div class="uptime-row">
-      <div class="uptime-meta"><div><span class="svc-name" id="status-name">Shortlink</span><span class="status-pill" id="status-pill">在线</span></div><div class="uptime-stats"><span>延迟: <b id="status-latency">-</b></span><span>在线率: <b id="status-uptime">-</b></span><span>最近检测: <b id="status-last">-</b></span><span><b id="status-samples">-</b> 个采样</span></div></div>
-      <div class="bar-track" id="status-bars"></div>
-      <div class="status-legend"><span class="lg"><i class="sw ok"></i>在线</span><span class="lg"><i class="sw slow"></i>延迟偏高</span><span class="lg"><i class="sw down"></i>异常</span></div>
+    <div class="uptime-meta">
+      <div><span class="svc-name" id="status-name">Shortlink</span><span class="status-pill" id="status-pill">在线</span></div>
+      <div class="uptime-stats">
+        <span><span id="lbl-lat">延迟</span>: <b id="status-latency">-</b></span>
+        <span><span id="lbl-up">在线率</span>: <b id="status-uptime">-</b></span>
+        <span><span id="lbl-last">最近检测</span>: <b id="status-last">-</b></span>
+        <span><b id="status-samples">-</b> <span id="lbl-samples">个采样</span></span>
+      </div>
+    </div>
+    <div class="bar-track" id="status-bars"></div>
+    <div class="status-legend">
+      <div class="legend-group">
+        <span class="lg"><i class="sw ok"></i><span id="lg-ok">在线</span></span>
+        <span class="lg"><i class="sw slow"></i><span id="lg-slow">延迟偏高</span></span>
+        <span class="lg"><i class="sw down"></i><span id="lg-down">异常</span></span>
+      </div>
+      <span id="status-note">每分钟自动检测 API / 数据库 / 缓存</span>
     </div>
   </section>
 </main>
 
 <footer>
-  Powered by <strong style="color:var(--accent)">Shortlink</strong>
-  <span class="sep">·</span>
-  <span id="ver" style="color:var(--t3)"></span>
-  <span class="sep">·</span>
-  <a href="/help" target="_blank">隐私 &amp; 免责</a>
+  <span>Powered by <strong style="color:var(--ink)">Shortlink</strong></span>
+  <div class="foot-links">
+    <a href="/manage" id="foot-manage">管理已有短链</a>
+    <a href="/help" target="_blank" id="foot-help">隐私 &amp; 免责</a>
+  </div>
 </footer>
 
 <!-- Report Dialog -->
-<div class="overlay" id="rd">
-  <div class="modal">
-    <h3>🚩 举报短链</h3>
-    <div class="fld"><label>短码</label><input type="text" id="rc" placeholder="输入短码"></div>
-    <div class="fld"><label>举报原因</label><select id="rr"><option value="">请选择</option><option value="mlm">传销 / 直销</option><option value="porn">色情内容</option><option value="fraud">欺诈 / 钓鱼</option><option value="violence">暴力 / 恐怖</option><option value="spam">垃圾广告</option><option value="other">其他</option></select></div>
-    <div class="fld"><label>补充说明（可选）</label><input type="text" id="rt" placeholder="简要描述问题" maxlength="500"></div>
-    <div id="report-cap-wrap" class="cap-widget-wrap" style="display:none;margin:12px 0 8px"><div class="captcha-desc" id="report-captcha-desc">请先完成验证后再提交举报。</div><cap-widget id="cap-rpt-widget"></cap-widget></div><div id="cf-rpt" class="hidden"><div class="cf-turnstile" id="cf-rpt-widget"></div></div>
-    <div class="btn-row"><button class="btn" onclick="sr()">提交举报</button><button class="btn btn-cancel" onclick="cr()">取消</button></div>
-    <div class="err" id="re"></div>
-    <div id="rok" style="display:none;color:#10b981;text-align:center;margin-top:10px;font-size:14px;font-weight:600">✓ 举报已提交，感谢反馈</div>
+<div class="overlay" id="rd" onclick="if(event.target===this)cr()">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="rd-title">
+    <div class="modal-head">
+      <h3 id="rd-title">举报短链</h3>
+      <button type="button" class="modal-close" aria-label="Close" onclick="cr()">×</button>
+    </div>
+    <div class="fld"><label for="rc" id="lbl-rc">短码</label><input type="text" id="rc" placeholder="输入短码，例如 abc123"></div>
+    <div class="fld"><label for="rr" id="lbl-rr">举报原因</label>
+      <select id="rr">
+        <option value="">请选择举报原因</option>
+        <option value="mlm">传销 / 直销</option>
+        <option value="porn">色情内容</option>
+        <option value="fraud">欺诈 / 钓鱼</option>
+        <option value="violence">暴力 / 恐怖</option>
+        <option value="spam">垃圾广告</option>
+        <option value="other">其他</option>
+      </select>
+    </div>
+    <div class="fld"><label for="rt" id="lbl-rt">补充说明（可选）</label><input type="text" id="rt" placeholder="简要描述问题" maxlength="500"></div>
+    <div id="report-cap-wrap" class="cap-widget-wrap" style="display:none;margin:10px 0 8px">
+      <div class="captcha-desc" id="report-captcha-desc" style="margin-bottom:8px">请先完成验证后再提交举报。</div>
+      <cap-widget id="cap-rpt-widget"></cap-widget>
+    </div>
+    <div id="cf-rpt" class="hidden"><div class="cf-turnstile" id="cf-rpt-widget"></div></div>
+    <div class="btn-row">
+      <button type="button" class="btn" id="btn-rpt-submit" onclick="sr()">提交举报</button>
+      <button type="button" class="btn btn-cancel" id="btn-rpt-cancel" onclick="cr()">取消</button>
+    </div>
+    <div class="err" id="re" role="alert"></div>
+    <div id="rok">✓ 举报已提交，感谢反馈</div>
   </div>
 </div>
 
 <script>
-let bgUrl='',bgType='image',cfKey='',needPv=true,appVer='',favUrl='',publicMessages=[],statusPeriods=[],statusRange='1h',curLang=localStorage.getItem('sl_pub_lang')||'zh';
+let bgUrl='',bgType='image',bgEnabled=false,cfEnabled=false,cfKey='',needPv=true,allowCustom=true,appVer='',favUrl='',publicMessages=[],statusPeriods=[],statusRange='1h',curLang=localStorage.getItem('sl_pub_lang')||'zh';
 let ttlDefault=0,ttlAllowNever=true,ttlOptions=[0,3600,86400,604800,2592000],qrShowDirect=true,qrAllowUser=false,qrDefaultText='',qrDefaultTemplate='classic',qrLogoEnabled=false,qrLogoUrl='',reportCapToken='';
-let captchaCfg={enabled:false,provider:'cap',capSiteKey:'',capEndpoint:'',escalationProvider:'turnstile'},captchaEscalated=false,capToken='',turnstileLoading=false;
+let captchaCfg={enabled:false,provider:'cap',normalProvider:'cap',capSiteKey:'',capEndpoint:'',escalationProvider:'turnstile'},captchaEscalated=false,capToken='',turnstileLoading=false,cfWidgetId=null,cfRptWidgetId=null;
 window.CAP_CUSTOM_WASM_URL='/cap/assets/cap_wasm_bg.wasm';window.CAP_DISABLE_WIDGET_REF=true;
+
 const TXT={
- zh:{title:'Shortlink',sub:'粘贴长链接，即刻生成短链',url:'目标链接',custom:'自定义后缀',pass:'访问密码',ttl:'有效期',once:'一次性链接',privacy:'我已阅读并同意 ',privacyLink:'隐私规则与免责声明',submit:'生成短链 →',creating:'生成中…',result:'你的短链',manage:'管理链接（只显示一次，请保存）',copy:'📋 复制链接',manageCopy:'🔐 复制管理',report:'🚩 举报',again:'🔄 再创一个',qrText:'二维码文字',needUrl:'请输入目标链接',needPrivacy:'请先同意隐私规则与免责声明',createdFail:'创建失败，请重试',net:'网络错误，请重试',captchaTitle:'安全验证',captchaDesc:'在您生成短链时，可能需要验证一下以保证您不是机器人。',captchaStrictDesc:'检测到异常访问，需要完成更严格的 Cloudflare Turnstile。',captchaBadge:'待验证',captchaSolved:'已验证',captchaStrictBadge:'严格验证',captchaFailDesc:'验证失败，请刷新后重试。',captchaRetry:'请完成安全验证后重试',captchaStrictRetry:'请完成严格验证后重试',reportTitle:'举报短链',reportCode:'短码',reportReason:'举报原因',reportExtra:'补充说明（可选）',reportSubmit:'提交举报',reportCancel:'取消',reportNeed:'请填写短码和原因',reportFail:'提交失败',reportNet:'网络错误，请重试',reportCaptchaDesc:'请先完成验证后再提交举报。',reportCaptchaSolved:'举报验证已完成',reportOk:'✓ 举报已提交，感谢反馈',rateLimit:'请求过于频繁，请稍后再试',invalidCaptcha:'验证码无效，请重新验证后再试',statusTitle:'服务可用性',statusDesc:'基于最近真实健康检查采样，展示 1h / 24h / 30d 可用性概览。',statusOnline:'在线',statusDegraded:'降级',statusLatency:'延迟',statusUptime:'在线率',statusLast:'最近检测',statusSamples:'个采样',statusSlow:'延迟偏高',statusDown:'异常',footerLink:'隐私 & 免责',copied:'✓ 已复制'},
- en:{title:'Shortlink',sub:'Paste a long URL and create a short link instantly',url:'Target URL',custom:'Custom code',pass:'Access password',ttl:'Expiration',once:'One-time link',privacy:'I have read and agree to the ',privacyLink:'Privacy rules and disclaimer',submit:'Create short link →',creating:'Creating…',result:'Your short link',manage:'Manage link (shown once, save it)',copy:'📋 Copy link',manageCopy:'🔐 Copy manage link',report:'🚩 Report',again:'🔄 Create another',qrText:'QR caption',needUrl:'Please enter a URL',needPrivacy:'Please accept privacy rules first',createdFail:'Failed to create, please retry',net:'Network error, please retry',captchaTitle:'Security verification',captchaDesc:'You may need to complete a lightweight verification before creating a short link.',captchaStrictDesc:'Suspicious activity detected. Please complete Cloudflare Turnstile.',captchaBadge:'Waiting',captchaSolved:'Verified',captchaStrictBadge:'Strict verification',captchaFailDesc:'Verification failed. Please refresh and try again.',captchaRetry:'Please complete security verification and try again.',captchaStrictRetry:'Please complete the stricter verification and try again.',reportTitle:'Report short link',reportCode:'Short code',reportReason:'Report reason',reportExtra:'Additional details (optional)',reportSubmit:'Submit report',reportCancel:'Cancel',reportNeed:'Please fill in the short code and reason.',reportFail:'Submission failed',reportNet:'Network error, please retry',reportCaptchaDesc:'Complete verification before submitting this report.',reportCaptchaSolved:'Report verification completed',reportOk:'✓ Report submitted. Thank you.',rateLimit:'Too many requests. Please try again later.',invalidCaptcha:'Verification failed. Please verify again.',statusTitle:'Service availability',statusDesc:'Based on recent real health-check samples across 1h / 24h / 30d.',statusOnline:'Online',statusDegraded:'Degraded',statusLatency:'Latency',statusUptime:'Uptime',statusLast:'Last check',statusSamples:'samples',statusSlow:'Latency high',statusDown:'Down',footerLink:'Privacy & disclaimer',copied:'✓ Copied'}
+  zh:{
+    heroTitle:'极简、加密的短链服务',heroSub:'粘贴长链接，一键生成可加密、可设定有效期或阅后即焚的安全短链。',
+    chipEnc:'AES-256-GCM 加密存储',chipPriv:'无第三方追踪',chipOnce:'支持过期与阅后即焚',
+    navReport:'举报短链',navHelp:'隐私与免责',footManage:'管理已有短链',
+    optsHeading:'链接选项',urlPlaceholder:'https://example.com/your-long-url',
+    custom:'自定义后缀',customPh:'可选，4-32位字母数字',pass:'访问密码',passPh:'可选',ttl:'有效期',
+    once:'一次性链接（访问一次后自动失效）',privacy:'我已阅读并同意 ',privacyLink:'隐私规则与免责声明',
+    submit:'生成短链 →',creating:'生成中…',result:'你的短链',manage:'管理链接（仅显示一次，请妥善保存）',
+    copy:'复制链接',manageCopy:'复制管理链接',report:'举报',again:'再创一个',qrText:'二维码文字',qrPh:'可选，显示在二维码下方',
+    needUrl:'请输入目标链接',needPrivacy:'请先同意隐私规则与免责声明',createdFail:'创建失败，请重试',net:'网络错误，请重试',
+    captchaTitle:'安全验证',captchaDesc:'生成短链前需要完成轻量验证，防止恶意滥用。',
+    captchaStrictDesc:'检测到异常访问，请完成 Cloudflare Turnstile 严格验证。',
+    captchaBadge:'待验证',captchaSolved:'已验证',captchaStrictBadge:'严格验证',
+    captchaFailDesc:'验证失败，请重试。',captchaRetry:'请完成安全验证后重试',captchaStrictRetry:'请完成严格验证后重试',
+    reportTitle:'举报短链',reportCode:'短码',reportReason:'举报原因',reportExtra:'补充说明（可选）',
+    reportSubmit:'提交举报',reportCancel:'取消',reportNeed:'请填写短码和举报原因',reportFail:'提交失败',
+    reportNet:'网络错误，请重试',reportCaptchaDesc:'请先完成验证后再提交举报。',reportCaptchaSolved:'举报验证已完成',
+    reportOk:'✓ 举报已提交，感谢反馈',rateLimit:'请求过于频繁，请稍后再试',invalidCaptcha:'验证无效，请重新验证后再试',
+    statusTitle:'服务可用性',statusDesc:'基于最近真实健康检查采样，展示 1h / 24h / 30d 可用性概览。',
+    statusOnline:'在线',statusDegraded:'降级',statusLatency:'延迟',statusUptime:'在线率',statusLast:'最近检测',
+    statusSamples:'个采样',statusSlow:'延迟偏高',statusDown:'异常',statusUnknown:'无采样',
+    statusNote:'每分钟自动检测 API / 数据库 / 缓存',footerLink:'隐私 & 免责',copied:'✓ 已复制'
+  },
+  en:{
+    heroTitle:'Fast, encrypted short links',heroSub:'Paste a long URL to create a secure short link with optional password, TTL, or one-time burn.',
+    chipEnc:'AES-256-GCM Encrypted',chipPriv:'Zero Tracking',chipOnce:'TTL & Burn After Reading',
+    navReport:'Report Link',navHelp:'Privacy & Terms',footManage:'Manage Existing Link',
+    optsHeading:'Link Options',urlPlaceholder:'https://example.com/your-long-url',
+    custom:'Custom code',customPh:'Optional, 4-32 chars',pass:'Access password',passPh:'Optional',ttl:'Expiration',
+    once:'One-time link (burns after first visit)',privacy:'I have read and agree to the ',privacyLink:'Privacy rules and disclaimer',
+    submit:'Create short link →',creating:'Creating…',result:'Your short link',manage:'Manage link (shown once — save it)',
+    copy:'Copy link',manageCopy:'Copy manage link',report:'Report',again:'Create another',qrText:'QR caption',qrPh:'Optional caption below QR code',
+    needUrl:'Please enter a destination URL',needPrivacy:'Please accept the privacy policy first',createdFail:'Failed to create link, please retry',net:'Network error, please retry',
+    captchaTitle:'Security verification',captchaDesc:'Complete a quick verification before creating a short link.',
+    captchaStrictDesc:'Suspicious activity detected. Please complete Cloudflare Turnstile.',
+    captchaBadge:'Pending',captchaSolved:'Verified',captchaStrictBadge:'Strict check',
+    captchaFailDesc:'Verification failed. Please try again.',captchaRetry:'Please complete security verification and try again.',
+    captchaStrictRetry:'Please complete the stricter verification and try again.',
+    reportTitle:'Report short link',reportCode:'Short code',reportReason:'Reason',reportExtra:'Additional details (optional)',
+    reportSubmit:'Submit report',reportCancel:'Cancel',reportNeed:'Please enter the short code and select a reason.',
+    reportFail:'Submission failed',reportNet:'Network error, please retry',
+    reportCaptchaDesc:'Complete verification before submitting this report.',reportCaptchaSolved:'Report verification completed',
+    reportOk:'✓ Report submitted. Thank you.',rateLimit:'Too many requests. Please try again later.',
+    invalidCaptcha:'Verification failed. Please verify again.',
+    statusTitle:'Service availability',statusDesc:'Real health-check samples across the last 1h / 24h / 30d.',
+    statusOnline:'Online',statusDegraded:'Degraded',statusLatency:'Latency',statusUptime:'Uptime',statusLast:'Last check',
+    statusSamples:'samples',statusSlow:'High latency',statusDown:'Degraded / Down',statusUnknown:'No sample',
+    statusNote:'Checked every minute across API, DB, and cache',footerLink:'Privacy & Terms',copied:'✓ Copied'
+  }
 };
-function initMotion(){if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;const els=document.querySelectorAll('.status-card,.card,.modal');if(!('IntersectionObserver'in window)){els.forEach(e=>e.classList.add('is-revealed'));return}const io=new IntersectionObserver(entries=>{entries.forEach(en=>{if(en.isIntersecting){en.target.classList.add('is-revealed');io.unobserve(en.target)}})},{threshold:.16});els.forEach(e=>io.observe(e))}
 
 function t(k){return (TXT[curLang]&&TXT[curLang][k])||TXT.zh[k]||k}
-function friendlyError(err){const map={'rate limit exceeded':'rateLimit','captcha_failed':'invalidCaptcha','captcha required':'captchaRetry','captcha_required':'captchaRetry','captcha_escalation_required':'captchaStrictRetry'};return map[err]?t(map[err]):err}
-function applyTheme(mode){const m=mode==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):mode;document.documentElement.dataset.theme=m;document.body.dataset.theme=m;document.documentElement.style.colorScheme=m;localStorage.setItem('sl_pub_theme',mode);document.getElementById('theme').value=mode}
+function friendlyError(err){
+  const map={'rate limit exceeded':'rateLimit','captcha_failed':'invalidCaptcha','captcha required':'captchaRetry','captcha_required':'captchaRetry','captcha_escalation_required':'captchaStrictRetry'};
+  return map[err]?t(map[err]):err;
+}
+async function safeJSON(r){try{return await r.json()}catch(_){return {}}}
+function copyText(text){
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    return navigator.clipboard.writeText(text);
+  }
+  return new Promise((resolve,reject)=>{
+    try{
+      const ta=document.createElement('textarea');ta.value=text;ta.style.position='fixed';ta.style.opacity='0';
+      document.body.appendChild(ta);ta.select();const ok=document.execCommand('copy');ta.remove();
+      ok?resolve():reject(new Error('copy failed'));
+    }catch(e){reject(e)}
+  });
+}
+function applyTheme(mode){
+  const m=mode==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):mode;
+  document.documentElement.dataset.theme=m;document.body.dataset.theme=m;document.documentElement.style.colorScheme=m;
+  localStorage.setItem('sl_pub_theme',mode);document.getElementById('theme').value=mode;
+}
 function setTheme(m){applyTheme(m)}
 function setLang(l){curLang=l;localStorage.setItem('sl_pub_lang',l);document.getElementById('lang').value=l;renderText()}
 function setFavicon(url){if(!url)return;let l=document.querySelector('link[rel="icon"]');if(!l){l=document.createElement('link');l.rel='icon';document.head.appendChild(l)}l.href=url}
@@ -144,72 +728,300 @@ function capWidgetI18n(){const en=curLang==='en';return{initial:en?'Verify you a
 function applyCapWidgetI18n(el){if(!el)return;const i=capWidgetI18n();el.setAttribute('data-cap-i18n-initial-state',i.initial);el.setAttribute('data-cap-i18n-verifying-label',i.verifying);el.setAttribute('data-cap-i18n-solved-label',i.solved);el.setAttribute('data-cap-i18n-error-label',i.error);el.setAttribute('data-cap-i18n-troubleshooting-label',i.troubleshooting);el.setAttribute('data-cap-i18n-wasm-disabled',i.wasm);el.setAttribute('data-cap-i18n-verify-aria-label',i.verifyAria);el.setAttribute('data-cap-i18n-verifying-aria-label',i.verifyingAria);el.setAttribute('data-cap-i18n-verified-aria-label',i.verifiedAria);el.setAttribute('data-cap-i18n-required-label',i.required);el.setAttribute('data-cap-i18n-error-aria-label',i.errorAria)}
 function refreshCaptchaWidgetI18n(){applyCapWidgetI18n(document.getElementById('cap-widget'));applyCapWidgetI18n(document.getElementById('cap-rpt-widget'))}
 
-
-function renderStatus(){const data=statusPeriods.find(x=>x.key===statusRange)||statusPeriods[0];if(!data)return;const samples=Number(data.samples)||0;document.querySelectorAll('.range-tabs button').forEach(b=>b.classList.toggle('on',b.dataset.range===data.key));document.getElementById('status-name').textContent='Shortlink';const pill=document.getElementById('status-pill');pill.textContent=data.available?t('statusOnline'):t('statusDegraded');pill.className='status-pill '+(data.available?'':'degraded');document.getElementById('status-latency').textContent=(data.latency_ms||0)+'ms';document.getElementById('status-uptime').textContent=samples?((data.uptime_percent??0)+'%'):(curLang==='en'?'Collecting':'采样中');document.getElementById('status-last').textContent=samples?((data.last_checked_min||0)+'m '+(curLang==='en'?'ago':'前')):'-';document.getElementById('status-samples').textContent=samples;const box=document.getElementById('status-bars');box.innerHTML='';(data.bars&&data.bars.length?data.bars:Array(60).fill('unknown')).forEach(v=>{const el=document.createElement('span');el.className='u-bar '+(v==='down'?'down':v==='slow'?'slow':v==='unknown'?'unknown':'ok');box.appendChild(el)})}
+function renderStatus(){
+  const data=statusPeriods.find(x=>x.key===statusRange)||statusPeriods[0];
+  if(!data)return;
+  const samples=Number(data.samples)||0;
+  document.querySelectorAll('.range-tabs button').forEach(b=>b.classList.toggle('on',b.dataset.range===data.key));
+  document.getElementById('status-name').textContent='Shortlink';
+  const pill=document.getElementById('status-pill');
+  const dot=document.getElementById('status-dot');
+  pill.textContent=data.available?t('statusOnline'):t('statusDegraded');
+  pill.className='status-pill '+(data.available?'':'degraded');
+  if(dot)dot.className='status-dot '+(data.available?'':'degraded');
+  document.getElementById('status-latency').textContent=(data.latency_ms||0)+'ms';
+  document.getElementById('status-uptime').textContent=samples?((data.uptime_percent??0)+'%'):(curLang==='en'?'Collecting':'采样中');
+  document.getElementById('status-last').textContent=samples?((data.last_checked_min||0)+'m '+(curLang==='en'?'ago':'前')):'-';
+  document.getElementById('status-samples').textContent=samples;
+  const box=document.getElementById('status-bars');box.innerHTML='';
+  const labelMap={ok:t('statusOnline'),slow:t('statusSlow'),down:t('statusDown'),unknown:t('statusUnknown')};
+  (data.bars&&data.bars.length?data.bars:Array(60).fill('unknown')).forEach(v=>{
+    const cls=v==='down'?'down':v==='slow'?'slow':v==='unknown'?'unknown':'ok';
+    const el=document.createElement('span');el.className='u-bar '+cls;el.title=labelMap[cls]||'';box.appendChild(el);
+  });
+}
 function setStatusRange(r){statusRange=r;renderStatus()}
-async function loadStatus(){try{const r=await fetch('/api/status');const d=await r.json();statusPeriods=(d.data&&d.data.periods)||[];renderStatus()}catch(e){statusPeriods=[{key:'1h',available:false,latency_ms:0,uptime_percent:0,last_checked_min:0,samples:0,bars:Array(60).fill('down')}];renderStatus()}}
+async function loadStatus(){
+  try{
+    const r=await fetch('/api/status');const d=await safeJSON(r);
+    statusPeriods=(d.data&&d.data.periods)||[];renderStatus();
+  }catch(_){
+    statusPeriods=[{key:'1h',available:false,latency_ms:0,uptime_percent:0,last_checked_min:0,samples:0,bars:Array(60).fill('down')}];renderStatus();
+  }
+}
 
-function renderMessages(){const box=document.getElementById('msgs');if(!box)return;box.innerHTML='';if(!publicMessages.length){box.classList.remove('on');return}publicMessages.forEach((m,i)=>{const el=document.createElement('div');el.className='msg '+(['info','success','warn','danger'].includes(m.level)?m.level:'info');const close=document.createElement('button');close.className='close';close.type='button';close.setAttribute('aria-label','关闭消息');close.textContent='×';close.onclick=()=>dismissToast(el);el.appendChild(close);if(m.title){const title=document.createElement('div');title.className='mt';title.textContent=m.title;el.appendChild(title)}if(m.content){const content=document.createElement('div');content.className='mc';content.textContent=m.content;el.appendChild(content)}const tm=document.createElement('div');tm.className='time';tm.textContent='◷ '+new Date().toLocaleString();el.appendChild(tm);const bar=document.createElement('div');bar.className='bar';const fill=document.createElement('i');bar.appendChild(fill);el.appendChild(bar);box.appendChild(el);setTimeout(()=>dismissToast(el),8000+i*700)});box.classList.add('on')}
-function dismissToast(el){if(!el||el.dataset.closing)return;el.dataset.closing='1';el.style.animation='toastOut .22s ease forwards';setTimeout(()=>{el.remove();const box=document.getElementById('msgs');if(box&&!box.children.length)box.classList.remove('on')},230)}
-function renderText(){document.documentElement.lang=curLang==='en'?'en':'zh-CN';document.querySelector('.brand h1').textContent=t('title');document.querySelector('.brand .sub').textContent=t('sub');document.querySelectorAll('.fld label')[0].textContent=t('url');document.querySelectorAll('.fld label')[1].textContent=t('custom');document.querySelectorAll('.fld label')[2].textContent=t('pass');document.querySelectorAll('.fld label')[3].textContent=t('ttl');document.querySelector('.once-label').lastChild.nodeValue=' '+t('once');document.querySelector('.privacy span').innerHTML=t('privacy')+'<a href="/help" target="_blank">'+t('privacyLink')+'</a>';document.getElementById('sb').textContent=t('submit');document.querySelector('.result .lbl').textContent=t('result');document.getElementById('ml').textContent=t('manage');document.querySelector('#status-card h2').textContent=t('statusTitle');document.querySelector('#status-card .status-head p').textContent=t('statusDesc');const statLabels=document.querySelectorAll('#status-card .uptime-stats span');if(statLabels[0])statLabels[0].innerHTML=(curLang==='en'?'Latency':'延迟')+': <b id="status-latency">-</b>';if(statLabels[1])statLabels[1].innerHTML=(curLang==='en'?'Uptime':'在线率')+': <b id="status-uptime">-</b>';if(statLabels[2])statLabels[2].innerHTML=(curLang==='en'?'Last check':'最近检测')+': <b id="status-last">-</b>';if(statLabels[3])statLabels[3].innerHTML='<b id="status-samples">-</b> '+t('statusSamples');const legend=document.querySelectorAll('.status-legend .lg');if(legend[0])legend[0].lastChild.nodeValue=' '+t('statusOnline');if(legend[1])legend[1].lastChild.nodeValue=' '+t('statusSlow');if(legend[2])legend[2].lastChild.nodeValue=' '+t('statusDown');document.getElementById('captcha-title').textContent=t('captchaTitle');document.getElementById('captcha-desc').textContent=captchaEscalated?t('captchaStrictDesc'):t('captchaDesc');document.querySelector('#rd h3').textContent='🚩 '+t('reportTitle');const rok=document.getElementById('rok');if(rok)rok.textContent=t('reportOk');const rptLabels=document.querySelectorAll('#rd .fld label');if(rptLabels[0])rptLabels[0].textContent=t('reportCode');if(rptLabels[1])rptLabels[1].textContent=t('reportReason');if(rptLabels[2])rptLabels[2].textContent=t('reportExtra');const rr=document.getElementById('rr');if(rr){const loc=curLang==='en'?['','Scam / Direct sales','Pornographic content','Fraud / Phishing','Violence / Terrorism','Spam / Ads','Other']:['','传销 / 直销','色情内容','欺诈 / 钓鱼','暴力 / 恐怖','垃圾广告','其他'];[...rr.options].forEach((o,i)=>{if(loc[i]!==undefined)o.textContent=loc[i]})}const rptBtns=document.querySelectorAll('#rd .btn-row .btn');if(rptBtns[0])rptBtns[0].textContent=t('reportSubmit');if(rptBtns[1])rptBtns[1].textContent=t('reportCancel');document.querySelector('footer a').textContent=t('footerLink');const acts=document.querySelectorAll('.result .act button');if(acts[0])acts[0].textContent=t('copy');if(acts[1])acts[1].textContent=t('manageCopy');if(acts[2])acts[2].textContent=t('report');if(acts[3])acts[3].textContent=t('again');const qrl=document.querySelector('#qr-text-row label');if(qrl)qrl.textContent=t('qrText');renderTTL();refreshCaptchaWidgetI18n();syncCaptchaLabels();renderStatus()}
+function renderMessages(){
+  const wrap=document.getElementById('ann-wrap'),box=document.getElementById('msgs');
+  if(!wrap||!box)return;
+  box.innerHTML='';
+  if(!publicMessages.length){wrap.classList.remove('on');return}
+  const icons={info:'i',success:'✓',warn:'!',danger:'!'};
+  publicMessages.forEach(m=>{
+    const lv=['info','success','warn','danger'].includes(m.level)?m.level:'info';
+    const el=document.createElement('div');el.className='msg '+lv;
+    const dot=document.createElement('span');dot.className='msg-dot';dot.textContent=icons[lv];el.appendChild(dot);
+    const body=document.createElement('div');body.className='msg-body';
+    if(m.title){const ti=document.createElement('div');ti.className='mt';ti.textContent=m.title;body.appendChild(ti)}
+    if(m.content){const co=document.createElement('div');co.className='mc';co.textContent=m.content;body.appendChild(co)}
+    el.appendChild(body);
+    const close=document.createElement('button');close.className='close';close.type='button';close.setAttribute('aria-label','Close');close.textContent='×';
+    close.onclick=()=>{el.remove();if(!box.children.length)wrap.classList.remove('on')};
+    el.appendChild(close);
+    box.appendChild(el);
+  });
+  wrap.classList.add('on');
+}
 
+function renderText(){
+  document.documentElement.lang=curLang==='en'?'en':'zh-CN';
+  document.getElementById('hero-title').textContent=t('heroTitle');
+  document.getElementById('hero-sub').textContent=t('heroSub');
+  document.querySelector('#chip-enc span').textContent=t('chipEnc');
+  document.querySelector('#chip-priv span').textContent=t('chipPriv');
+  document.querySelector('#chip-once span').textContent=t('chipOnce');
+  document.getElementById('nav-report-label').textContent=t('navReport');
+  document.getElementById('nav-help-link').textContent=t('navHelp');
+  document.getElementById('opts-heading').textContent=t('optsHeading');
+  document.getElementById('u').placeholder=t('urlPlaceholder');
+  document.getElementById('lbl-custom').textContent=t('custom');
+  document.getElementById('c').placeholder=t('customPh');
+  document.getElementById('lbl-pass').textContent=t('pass');
+  document.getElementById('p').placeholder=t('passPh');
+  document.getElementById('lbl-ttl').textContent=t('ttl');
+  document.getElementById('lbl-once').textContent=t('once');
+  document.getElementById('lbl-qr').textContent=t('qrText');
+  document.getElementById('qt').placeholder=t('qrPh');
+  document.getElementById('lbl-privacy').innerHTML=t('privacy')+'<a href="/help" target="_blank">'+t('privacyLink')+'</a>';
+  document.getElementById('sb').textContent=t('submit');
+  document.getElementById('lbl-result').textContent=t('result');
+  document.getElementById('ml').textContent=t('manage');
+  document.getElementById('act-copy').textContent=t('copy');
+  document.getElementById('act-manage').textContent=t('manageCopy');
+  document.getElementById('act-report').textContent=t('report');
+  document.getElementById('act-again').textContent=t('again');
+  document.getElementById('status-title').textContent=t('statusTitle');
+  document.getElementById('status-desc').textContent=t('statusDesc');
+  document.getElementById('lbl-lat').textContent=t('statusLatency');
+  document.getElementById('lbl-up').textContent=t('statusUptime');
+  document.getElementById('lbl-last').textContent=t('statusLast');
+  document.getElementById('lbl-samples').textContent=t('statusSamples');
+  document.getElementById('lg-ok').textContent=t('statusOnline');
+  document.getElementById('lg-slow').textContent=t('statusSlow');
+  document.getElementById('lg-down').textContent=t('statusDown');
+  document.getElementById('status-note').textContent=t('statusNote');
+  document.getElementById('foot-manage').textContent=t('footManage');
+  document.getElementById('foot-help').textContent=t('footerLink');
+  document.getElementById('captcha-title').textContent=t('captchaTitle');
+  document.getElementById('rd-title').textContent=t('reportTitle');
+  document.getElementById('lbl-rc').textContent=t('reportCode');
+  document.getElementById('lbl-rr').textContent=t('reportReason');
+  document.getElementById('lbl-rt').textContent=t('reportExtra');
+  document.getElementById('btn-rpt-submit').textContent=t('reportSubmit');
+  document.getElementById('btn-rpt-cancel').textContent=t('reportCancel');
+  document.getElementById('rok').textContent=t('reportOk');
+  const rr=document.getElementById('rr');
+  if(rr){
+    const loc=curLang==='en'?['Select a reason','Scam / Direct sales','Pornographic content','Fraud / Phishing','Violence / Terrorism','Spam / Ads','Other']:['请选择举报原因','传销 / 直销','色情内容','欺诈 / 钓鱼','暴力 / 恐怖','垃圾广告','其他'];
+    [...rr.options].forEach((o,i)=>{if(loc[i]!==undefined)o.textContent=loc[i]});
+  }
+  renderTTL();refreshCaptchaWidgetI18n();syncCaptchaLabels();renderStatus();
+}
 
-function ttlLabel(v){v=Number(v)||0;if(v===0)return curLang==='en'?'Never':'永不过期';const units=[[31536000,curLang==='en'?'year':'年'],[2592000,curLang==='en'?'month':'个月'],[604800,curLang==='en'?'week':'周'],[86400,curLang==='en'?'day':'天'],[3600,curLang==='en'?'hour':'小时'],[60,curLang==='en'?'min':'分钟']];for(const [sec,name] of units){if(v%sec===0)return (v/sec)+' '+name}return v+'s'}
-function renderTTL(){const sel=document.getElementById('t');if(!sel)return;let opts=[...new Set((ttlOptions||[]).map(Number).filter(x=>x>=0))];if(!ttlAllowNever)opts=opts.filter(x=>x>0);if(!opts.length)opts=ttlAllowNever?[0]:[ttlDefault||3600];opts.sort((a,b)=>a-b);sel.innerHTML='';opts.forEach(v=>{const o=document.createElement('option');o.value=String(v);o.textContent=ttlLabel(v);sel.appendChild(o)});const want=String(ttlDefault||0);sel.value=opts.includes(Number(want))?want:String(opts[0])}
+function ttlLabel(v){
+  v=Number(v)||0;if(v===0)return curLang==='en'?'Never expire':'永不过期';
+  const units=[[31536000,curLang==='en'?'year':'年'],[2592000,curLang==='en'?'month':'个月'],[604800,curLang==='en'?'week':'周'],[86400,curLang==='en'?'day':'天'],[3600,curLang==='en'?'hour':'小时'],[60,curLang==='en'?'min':'分钟']];
+  for(const [sec,name] of units){if(v%sec===0)return (v/sec)+' '+name}
+  return v+'s';
+}
+function renderTTL(){
+  const sel=document.getElementById('t');if(!sel)return;
+  let opts=[...new Set((ttlOptions||[]).map(Number).filter(x=>x>=0))];
+  if(!ttlAllowNever)opts=opts.filter(x=>x>0);
+  if(!opts.length)opts=ttlAllowNever?[0]:[ttlDefault||3600];
+  opts.sort((a,b)=>a-b);sel.innerHTML='';
+  opts.forEach(v=>{const o=document.createElement('option');o.value=String(v);o.textContent=ttlLabel(v);sel.appendChild(o)});
+  const want=String(ttlDefault||0);sel.value=opts.includes(Number(want))?want:String(opts[0]);
+}
 function renderQRControls(){const row=document.getElementById('qr-text-row');if(row)row.classList.toggle('hidden',!qrAllowUser)}
+function renderFeatureControls(){
+  document.getElementById('privacy-row')?.classList.toggle('hidden',!needPv);
+  document.getElementById('custom-row')?.classList.toggle('hidden',!allowCustom);
+}
 
 async function lc(){
   try{
-    const r=await fetch('/api/config');
-    const d=await r.json();
+    const r=await fetch('/api/config');const d=await safeJSON(r);
     if(d.data){
-      bgUrl=d.data.bg_url||'';bgType=d.data.bg_type||'image';
-      cfKey=d.data.cf_site_key||'';needPv=d.data.require_privacy!==false;
-      appVer=d.data.version||'';favUrl=d.data.favicon_url||'';captchaCfg={enabled:!!d.data.captcha_enabled,provider:d.data.captcha_provider||'cap',capSiteKey:d.data.cap_site_key||'',capEndpoint:d.data.cap_api_endpoint||'',escalationProvider:d.data.captcha_escalation_provider||'turnstile'};publicMessages=Array.isArray(d.data.public_messages)?d.data.public_messages:[];ttlDefault=Number(d.data.ttl_default_seconds)||0;ttlAllowNever=d.data.ttl_allow_never!==false;ttlOptions=Array.isArray(d.data.ttl_options)?d.data.ttl_options:[0,3600,86400,604800,2592000];qrShowDirect=d.data.qr_show_direct!==false;qrAllowUser=!!d.data.qr_allow_user_customize;qrDefaultText=d.data.qr_default_text||'';qrDefaultTemplate=d.data.qr_default_template||'classic';qrLogoEnabled=!!d.data.qr_logo_enabled;qrLogoUrl=d.data.qr_logo_url||'';
+      bgEnabled=!!d.data.bg_enabled;bgUrl=d.data.bg_url||'';bgType=d.data.bg_type||'image';
+      cfEnabled=!!d.data.cf_enabled;cfKey=d.data.cf_site_key||'';
+      needPv=d.data.require_privacy!==false;allowCustom=d.data.allow_custom!==false;
+      appVer=d.data.version||'';favUrl=d.data.favicon_url||'';
+      captchaCfg={
+        enabled:!!d.data.captcha_enabled,
+        provider:d.data.captcha_provider||'cap',
+        normalProvider:d.data.captcha_normal_provider||d.data.captcha_provider||'cap',
+        capSiteKey:d.data.cap_site_key||'',
+        capEndpoint:d.data.cap_api_endpoint||'',
+        escalationProvider:d.data.captcha_escalation_provider||'turnstile'
+      };
+      publicMessages=Array.isArray(d.data.public_messages)?d.data.public_messages:[];
+      ttlDefault=Number(d.data.ttl_default_seconds)||0;ttlAllowNever=d.data.ttl_allow_never!==false;
+      ttlOptions=Array.isArray(d.data.ttl_options)?d.data.ttl_options:[0,3600,86400,604800,2592000];
+      qrShowDirect=d.data.qr_show_direct!==false;qrAllowUser=!!d.data.qr_allow_user_customize;
+      qrDefaultText=d.data.qr_default_text||'';qrDefaultTemplate=d.data.qr_default_template||'classic';
+      qrLogoEnabled=!!d.data.qr_logo_enabled;qrLogoUrl=d.data.qr_logo_url||'';
     }
-  }catch(e){}
-  if(favUrl)setFavicon(favUrl);renderTTL();renderQRControls();ib();initCaptchaPanel();initReportCaptchaPanel();iv();renderText();renderMessages();loadStatus();initMotion();document.getElementById('lang').value=curLang;applyTheme(localStorage.getItem('sl_pub_theme')||'system');
+  }catch(_){}
+  if(favUrl)setFavicon(favUrl);
+  renderTTL();renderQRControls();renderFeatureControls();ib();initCaptchaPanel();initReportCaptchaPanel();iv();renderText();renderMessages();loadStatus();
+  document.getElementById('lang').value=curLang;
+  applyTheme(localStorage.getItem('sl_pub_theme')||'system');
 }
-
 
 function setCaptchaBadge(text,mode){const b=document.getElementById('captcha-badge');if(b){b.textContent=text;b.className='captcha-badge '+(mode||'')}}
 function setReportCaptchaText(text){const el=document.getElementById('report-captcha-desc');if(el)el.textContent=text}
-function setupCapWidget(el,endpoint,onSolve,onError){if(!el||!endpoint)return false;applyCapWidgetI18n(el);el.setAttribute('data-cap-api-endpoint',endpoint);el.setAttribute('data-cap-worker-count','1');if(el.dataset.capBound==='1')return true;el.dataset.capBound='1';el.addEventListener('solve',onSolve);el.addEventListener('error',onError);return true}
-function ensureCapScript(){if(document.getElementById('cap-widget-script'))return;const s=document.createElement('script');s.id='cap-widget-script';s.type='module';s.src='/cap/assets/widget.js';s.onerror=()=>{s.src='https://cdn.jsdelivr.net/npm/@cap.js/widget'};document.head.appendChild(s)}
+function setupCapWidget(el,endpoint,onSolve,onReset,onError){
+  if(!el||!endpoint)return false;
+  applyCapWidgetI18n(el);
+  el.setAttribute('data-cap-api-endpoint',endpoint);
+  el.setAttribute('data-cap-worker-count','1');
+  if(el.dataset.capBound==='1')return true;
+  el.dataset.capBound='1';
+  el.addEventListener('solve',onSolve);
+  el.addEventListener('reset',onReset);
+  el.addEventListener('error',onError);
+  return true;
+}
+function ensureCapScript(){
+  if(document.getElementById('cap-widget-script'))return;
+  const load=(src,fallback)=>{
+    const s=document.createElement('script');s.id='cap-widget-script';s.type='module';s.src=src;
+    s.onerror=()=>{s.onerror=null;s.remove();if(!fallback)load('https://cdn.jsdelivr.net/npm/@cap.js/widget',true)};
+    document.head.appendChild(s);
+  };
+  load('/cap/assets/widget.js',false);
+}
 function getCapToken(){return capToken||document.querySelector('#cap-widget input[name="cap-token"]')?.value||document.querySelector('#cap-widget [name="cap-token"]')?.value||''}
 function getReportCapToken(){return reportCapToken||document.querySelector('#cap-rpt-widget input[name="cap-token"]')?.value||document.querySelector('#cap-rpt-widget [name="cap-token"]')?.value||''}
-function initCaptchaPanel(){const panel=document.getElementById('captcha-panel');if(!panel)return;panel.classList.toggle('on',!!captchaCfg.enabled);panel.classList.toggle('need-cap',captchaCfg.enabled&&captchaCfg.provider==='cap');if(!captchaCfg.enabled)return;const cap=document.getElementById('cap-widget');if(cap&&captchaCfg.capEndpoint){setupCapWidget(cap,captchaCfg.capEndpoint,e=>{capToken=e.detail?.token||e.detail||getCapToken();syncCaptchaLabels()},e=>{capToken='';syncCaptchaLabels();const desc=document.getElementById('captcha-desc');if(desc)desc.textContent=e.detail?.message||t('captchaFailDesc')});ensureCapScript()}}
-function initReportCaptchaPanel(){const wrap=document.getElementById('report-cap-wrap');if(wrap)wrap.style.display=captchaCfg.enabled?'block':'none';if(!captchaCfg.enabled)return;const cap=document.getElementById('cap-rpt-widget');if(cap&&captchaCfg.capEndpoint){setupCapWidget(cap,captchaCfg.capEndpoint,e=>{reportCapToken=e.detail?.token||e.detail||getReportCapToken();setReportCaptchaText(t('reportCaptchaSolved'))},e=>{reportCapToken='';setReportCaptchaText(e.detail?.message||t('captchaFailDesc'))});ensureCapScript()}}
-function ensureTurnstileScript(){if(!cfKey||document.getElementById('turnstile-script')||turnstileLoading)return;turnstileLoading=true;const s=document.createElement('script');s.id='turnstile-script';s.src='https://challenges.cloudflare.com/turnstile/v0/api.js';s.async=true;s.defer=true;s.onload=()=>{turnstileLoading=false;ic()};s.onerror=()=>{turnstileLoading=false};document.head.appendChild(s)}
-function syncCaptchaLabels(){setCaptchaBadge(captchaEscalated?t('captchaStrictBadge'):(capToken?t('captchaSolved'):t('captchaBadge')),captchaEscalated?'warn':(capToken?'ok':''));const desc=document.getElementById('captcha-desc');if(desc)desc.textContent=captchaEscalated?t('captchaStrictDesc'):t('captchaDesc');setReportCaptchaText(reportCapToken?t('reportCaptchaSolved'):t('reportCaptchaDesc'))}
-function resetCapWidgetById(id){const el=document.getElementById(id);if(!el)return;try{if(typeof el.reset==='function'){el.reset();return}}catch(e){}const parent=el.parentNode;if(parent){const fresh=document.createElement('cap-widget');fresh.id=id;parent.replaceChild(fresh,el)}}
-function resetCaptchaState(){capToken='';reportCapToken='';captchaEscalated=false;resetCapWidgetById('cap-widget');resetCapWidgetById('cap-rpt-widget');initCaptchaPanel();initReportCaptchaPanel();syncCaptchaLabels();if(window.turnstile)try{turnstile.reset('#cf-widget');turnstile.reset('#cf-rpt-widget')}catch(e){}}
-function requireTurnstile(reason){captchaEscalated=true;const p=document.getElementById('captcha-panel');if(p)p.classList.add('on');const box=document.getElementById('cf-box');if(box&&cfKey)box.classList.remove('hidden');const rpt=document.getElementById('cf-rpt');if(rpt&&cfKey)rpt.classList.remove('hidden');const desc=document.getElementById('captcha-desc');if(desc)desc.textContent=reason||t('captchaStrictDesc');setReportCaptchaText(reason||t('captchaStrictDesc'));syncCaptchaLabels();ensureTurnstileScript();ic()}
-function handleCaptchaError(d){const cap=d&&d.captcha;if(!cap&&!['captcha_required','captcha_escalation_required'].includes(d&&d.error))return false;if(cap?.provider==='turnstile'||d.error==='captcha_escalation_required'){resetCaptchaState();requireTurnstile(cap?.reason);return true}resetCaptchaState();document.getElementById('captcha-panel')?.classList.add('on');const rpt=document.getElementById('report-cap-wrap');if(rpt)rpt.style.display='block';syncCaptchaLabels();return true}
-
-function iv(){
-  const el=document.getElementById('ver');
-  if(el&&appVer)el.textContent='v'+appVer;
+function activePrimaryProvider(){
+  if(!captchaCfg.enabled)return '';
+  const p=(captchaCfg.normalProvider||captchaCfg.provider||'cap').toLowerCase();
+  if(p==='turnstile'&&(!cfEnabled||!cfKey))return 'cap';
+  return p;
+}
+function initCaptchaPanel(){
+  const panel=document.getElementById('captcha-panel');if(!panel)return;
+  const primary=activePrimaryProvider();
+  panel.classList.toggle('on',!!captchaCfg.enabled||captchaEscalated);
+  panel.classList.toggle('need-cap',!captchaEscalated&&primary==='cap');
+  if(!captchaCfg.enabled&&!captchaEscalated)return;
+  if(captchaEscalated||primary==='turnstile'){
+    if(cfEnabled&&cfKey){ensureTurnstileScript();ic()}
+    return;
+  }
+  const cap=document.getElementById('cap-widget');
+  if(cap&&captchaCfg.capEndpoint){
+    setupCapWidget(cap,captchaCfg.capEndpoint,
+      e=>{capToken=e.detail?.token||e.detail||getCapToken();syncCaptchaLabels()},
+      ()=>{capToken='';syncCaptchaLabels()},
+      e=>{capToken='';syncCaptchaLabels();const desc=document.getElementById('captcha-desc');if(desc)desc.textContent=e.detail?.message||t('captchaFailDesc')}
+    );
+    ensureCapScript();
+  }
+}
+function initReportCaptchaPanel(){
+  const primary=activePrimaryProvider();
+  const wrap=document.getElementById('report-cap-wrap');
+  if(wrap)wrap.style.display=(!captchaEscalated&&primary==='cap')?'block':'none';
+  if(captchaEscalated||primary==='turnstile'){if(cfEnabled&&cfKey){ensureTurnstileScript();ic()}return}
+  if(!captchaCfg.enabled)return;
+  const cap=document.getElementById('cap-rpt-widget');
+  if(cap&&captchaCfg.capEndpoint){
+    setupCapWidget(cap,captchaCfg.capEndpoint,
+      e=>{reportCapToken=e.detail?.token||e.detail||getReportCapToken();setReportCaptchaText(t('reportCaptchaSolved'))},
+      ()=>{reportCapToken='';setReportCaptchaText(t('reportCaptchaDesc'))},
+      e=>{reportCapToken='';setReportCaptchaText(e.detail?.message||t('captchaFailDesc'))}
+    );
+    ensureCapScript();
+  }
+}
+function ensureTurnstileScript(){
+  if(!cfKey||window.turnstile||document.getElementById('turnstile-script')||turnstileLoading)return;
+  turnstileLoading=true;
+  const s=document.createElement('script');s.id='turnstile-script';s.src='https://challenges.cloudflare.com/turnstile/v0/api.js';s.async=true;s.defer=true;
+  s.onload=()=>{turnstileLoading=false;ic()};
+  s.onerror=()=>{turnstileLoading=false;s.remove()};
+  document.head.appendChild(s);
+}
+function syncCaptchaLabels(){
+  setCaptchaBadge(captchaEscalated?t('captchaStrictBadge'):(capToken?t('captchaSolved'):t('captchaBadge')),captchaEscalated?'warn':(capToken?'ok':''));
+  const desc=document.getElementById('captcha-desc');if(desc)desc.textContent=captchaEscalated?t('captchaStrictDesc'):t('captchaDesc');
+  setReportCaptchaText(reportCapToken?t('reportCaptchaSolved'):t('reportCaptchaDesc'));
+}
+function resetCapWidgetById(id){
+  const el=document.getElementById(id);if(!el)return;
+  try{if(typeof el.reset==='function'){el.reset();return}}catch(_){}
+  const parent=el.parentNode;
+  if(parent){const fresh=document.createElement('cap-widget');fresh.id=id;parent.replaceChild(fresh,el)}
+}
+function resetCaptchaState(){
+  capToken='';reportCapToken='';captchaEscalated=false;
+  document.getElementById('cf-box')?.classList.add('hidden');
+  document.getElementById('cf-rpt')?.classList.add('hidden');
+  resetCapWidgetById('cap-widget');resetCapWidgetById('cap-rpt-widget');
+  initCaptchaPanel();initReportCaptchaPanel();syncCaptchaLabels();
+  if(window.turnstile){
+    try{if(cfWidgetId!==null)turnstile.reset(cfWidgetId)}catch(_){}
+    try{if(cfRptWidgetId!==null)turnstile.reset(cfRptWidgetId)}catch(_){}
+  }
+}
+function requireTurnstile(reason){
+  captchaEscalated=true;
+  const p=document.getElementById('captcha-panel');if(p){p.classList.add('on');p.classList.remove('need-cap')}
+  const rWrap=document.getElementById('report-cap-wrap');if(rWrap)rWrap.style.display='none';
+  if(cfKey){document.getElementById('cf-box')?.classList.remove('hidden');document.getElementById('cf-rpt')?.classList.remove('hidden')}
+  const desc=document.getElementById('captcha-desc');if(desc)desc.textContent=reason||t('captchaStrictDesc');
+  setReportCaptchaText(reason||t('captchaStrictDesc'));
+  syncCaptchaLabels();ensureTurnstileScript();ic();
+}
+function handleCaptchaError(d){
+  const cap=d&&d.captcha;
+  if(!cap&&!['captcha_required','captcha_escalation_required'].includes(d&&d.error))return false;
+  if(cap?.provider==='turnstile'||d.error==='captcha_escalation_required'){resetCaptchaState();requireTurnstile(cap?.reason);return true}
+  resetCaptchaState();
+  const p=document.getElementById('captcha-panel');if(p){p.classList.add('on');p.classList.add('need-cap')}
+  const rpt=document.getElementById('report-cap-wrap');if(rpt)rpt.style.display='block';
+  syncCaptchaLabels();return true;
 }
 
+function iv(){const el=document.getElementById('ver');if(el&&appVer){el.textContent='v'+appVer;el.classList.add('on')}}
 function ic(){
   const b=document.getElementById('cf-box'),r=document.getElementById('cf-rpt');
-  if(!cfKey){b.classList.add('hidden');r.classList.add('hidden');return}
+  if(!cfKey||(!captchaEscalated&&activePrimaryProvider()!=='turnstile')){b.classList.add('hidden');r.classList.add('hidden');return}
   b.classList.remove('hidden');r.classList.remove('hidden');
   document.getElementById('cf-widget').setAttribute('data-sitekey',cfKey);
   document.getElementById('cf-rpt-widget').setAttribute('data-sitekey',cfKey);
-  if(window.turnstile){try{turnstile.render('#cf-widget',{sitekey:cfKey});turnstile.render('#cf-rpt-widget',{sitekey:cfKey});}catch(e){}}
+  if(window.turnstile){
+    try{if(cfWidgetId===null)cfWidgetId=turnstile.render('#cf-widget',{sitekey:cfKey})}catch(_){}
+    try{if(cfRptWidgetId===null)cfRptWidgetId=turnstile.render('#cf-rpt-widget',{sitekey:cfKey})}catch(_){}
+  }
 }
-
 function ib(){
-  if(!bgUrl)return;
+  if(!bgEnabled||!bgUrl)return;
   document.querySelector('.bg-default').style.opacity='0';
   const w=document.getElementById('bg-custom');w.style.display='block';
-  if(bgType==='video'){
-    const v=document.getElementById('bg-vid');v.src=bgUrl;v.style.display='block';v.play().catch(()=>{});
-  }else{
-    const i=document.getElementById('bg-img');i.src=bgUrl;i.style.display='block';
-  }
+  if(bgType==='video'){const v=document.getElementById('bg-vid');v.src=bgUrl;v.style.display='block';v.play().catch(()=>{})}
+  else{const i=document.getElementById('bg-img');i.src=bgUrl;i.style.display='block'}
 }
 
 async function go(){
@@ -225,82 +1037,100 @@ async function go(){
   try{
     const fd=new FormData();
     fd.append('url',url);fd.append('privacy_agree','true');
-    if(c.value.trim())fd.append('custom_code',c.value.trim());
+    if(allowCustom&&c.value.trim())fd.append('custom_code',c.value.trim());
     if(p.value.trim())fd.append('password',p.value.trim());
-    if(+ttl.value || ttl.value==='0')fd.append('ttl',ttl.value);const qt=document.getElementById('qt');if(qrAllowUser&&qt&&qt.value.trim())fd.append('qr_text',qt.value.trim());
+    if(+ttl.value||ttl.value==='0')fd.append('ttl',ttl.value);
+    const qt=document.getElementById('qt');if(qrAllowUser&&qt&&qt.value.trim())fd.append('qr_text',qt.value.trim());
     if(o.checked)fd.append('is_once','true');
-    const cap=getCapToken(); if(captchaCfg.enabled&&captchaCfg.provider==='cap'&&cap)fd.append('cap_token',cap);
+    const cap=getCapToken();if(captchaCfg.enabled&&!captchaEscalated&&activePrimaryProvider()==='cap'&&cap)fd.append('cap_token',cap);
     const cf=document.querySelector('#cf-widget [name="cf-turnstile-response"]')?.value;
     if(cf)fd.append('cf_turnstile_response',cf);
     const r=await fetch('/api/links',{method:'POST',body:fd});
-    const d=await r.json();
-    if(!r.ok){if(handleCaptchaError(d)){er.textContent=d.error==='captcha_escalation_required'?t('captchaStrictRetry'):t('captchaRetry');return}er.textContent=friendlyError(d.error)||t('createdFail');return}
-    document.getElementById('ru').textContent=d.data.short_url;
-    if(d.data.manage_url){document.getElementById('mu').textContent=d.data.manage_url;document.getElementById('mu').style.display='block';document.getElementById('ml').style.display='block';document.querySelectorAll('.result .act button')[1].style.display=''}
-    const rs=document.getElementById('rs');rs.classList.add('on');
-    const showQR=d.data.qr_show_direct!==undefined?d.data.qr_show_direct:qrShowDirect;
-    const qw=document.getElementById('qr-wrap'),q=document.getElementById('qr'),qrCap=document.getElementById('qr-cap'),logo=document.getElementById('qr-logo');
-    q.innerHTML='';qw.classList.toggle('hidden',!showQR);qw.classList.remove('qr-card-card','qr-card-compact');
-    const tpl=d.data.qr_template||qrDefaultTemplate||'classic';qw.classList.add('qr-card-'+tpl);
-    if(showQR){new QRCode(q,{text:d.data.short_url,width:140,height:140,colorDark:'#0f172a',colorLight:'#fff'});qrCap.textContent=d.data.qr_text||qrDefaultText||'';const lu=d.data.qr_logo_url||qrLogoUrl;if((d.data.qr_logo_enabled||qrLogoEnabled)&&lu){logo.src=lu;logo.style.display='block'}else{logo.style.display='none'}}
+    const d=await safeJSON(r);
+    if(!r.ok){
+      if(handleCaptchaError(d)){er.textContent=d.error==='captcha_escalation_required'?t('captchaStrictRetry'):t('captchaRetry');return}
+      er.textContent=friendlyError(d.error)||t('createdFail');return;
+    }
+    const data=d.data||{};
+    document.getElementById('ru').textContent=data.short_url||'';
+    const hasManage=!!data.manage_url;
+    document.getElementById('mu').textContent=data.manage_url||'';
+    document.getElementById('mu').style.display=hasManage?'block':'none';
+    document.getElementById('ml').style.display=hasManage?'block':'none';
+    document.getElementById('act-manage').style.display=hasManage?'':'none';
+    document.getElementById('rs').classList.add('on');
+    const showQR=data.qr_show_direct!==undefined?data.qr_show_direct:qrShowDirect;
+    const qw=document.getElementById('qr-wrap'),q=document.getElementById('qr'),qrCap=document.getElementById('qr-cap'),logo=document.getElementById('qr-logo'),top=document.getElementById('rs-top');
+    q.innerHTML='';
+    const canRenderQR=showQR&&typeof QRCode!=='undefined';
+    qw.classList.toggle('hidden',!canRenderQR);
+    top.classList.toggle('no-qr',!canRenderQR);
+    qw.classList.remove('qr-card-card','qr-card-compact','qr-card-classic');
+    const tpl=data.qr_template||qrDefaultTemplate||'classic';qw.classList.add('qr-card-'+tpl);
+    if(canRenderQR){
+      try{new QRCode(q,{text:data.short_url,width:136,height:136,colorDark:'#0f172a',colorLight:'#ffffff'})}catch(_){}
+      qrCap.textContent=data.qr_text||qrDefaultText||'';
+      const lu=data.qr_logo_url||qrLogoUrl;
+      if((data.qr_logo_enabled||qrLogoEnabled)&&lu){logo.src=lu;logo.style.display='block'}else{logo.style.display='none'}
+    }
     resetCaptchaState();
-  }catch(e){er.textContent=t('net')}
+  }catch(_){er.textContent=t('net')}
   finally{sb.disabled=false;sb.textContent=t('submit')}
 }
 
 function smartUrl(v){v=v.trim();if(!v)return v;if(/^https?:\/\//i.test(v))return v;if(/^\/\//.test(v))return 'https:'+v;if(/^[a-z][a-z0-9+.-]*:/i.test(v)&&!/^[^:]+:\d/.test(v))return v;return 'https://'+v}
-function cp(){
-  const text=document.getElementById('ru').textContent;
-  navigator.clipboard.writeText(text).then(()=>{
-    const b=event.target;const orig=b.textContent;
-    b.textContent=t('copied');b.style.color='var(--accent)';
-    setTimeout(()=>{b.textContent=orig;b.style.color=''},1500);
-  });
+function flashCopied(btn){
+  if(!btn)return;const orig=btn.textContent;
+  btn.textContent=t('copied');
+  setTimeout(()=>{btn.textContent=orig},1500);
 }
-
-function cm(){const text=document.getElementById('mu').textContent;if(!text)return;navigator.clipboard.writeText(text).then(()=>{const b=event.target;const orig=b.textContent;b.textContent=t('copied');b.style.color='var(--accent)';setTimeout(()=>{b.textContent=orig;b.style.color=''},1500);});}
+function cp(btn){const text=document.getElementById('ru').textContent;if(!text)return;copyText(text).then(()=>flashCopied(btn)).catch(()=>{})}
+function cm(btn){const text=document.getElementById('mu').textContent;if(!text)return;copyText(text).then(()=>flashCopied(btn)).catch(()=>{})}
 
 function rsf(){
   ['u','c','p','qt'].forEach(id=>{const el=document.getElementById(id);if(el)el.value=''});
   document.getElementById('o').checked=false;
-  document.getElementById('rs').classList.remove('on');document.getElementById('mu').textContent='';document.getElementById('mu').style.display='none';document.getElementById('ml').style.display='none';
+  document.getElementById('rs').classList.remove('on');
+  document.getElementById('mu').textContent='';document.getElementById('mu').style.display='none';document.getElementById('ml').style.display='none';
   document.getElementById('er').textContent='';
   resetCaptchaState();
+  document.getElementById('u').focus();
 }
 
 function rp(){
-  const code=document.getElementById('ru')?.textContent.split('/').pop()||'';
+  const shortUrl=document.getElementById('ru')?.textContent||'';
+  const code=shortUrl?shortUrl.split('/').pop():'';
   document.getElementById('rc').value=code;
   document.getElementById('rd').classList.add('on');
   document.getElementById('re').textContent='';
   document.getElementById('rok').style.display='none';
-  initReportCaptchaPanel();
-  syncCaptchaLabels();
+  initReportCaptchaPanel();syncCaptchaLabels();
 }
-
 function cr(){document.getElementById('rd').classList.remove('on')}
 
 async function sr(){
-  const c=document.getElementById('rc').value.trim(),
-    r=document.getElementById('rr').value,
-    extra=document.getElementById('rt').value.trim(),
-    er=document.getElementById('re');
+  const c=document.getElementById('rc').value.trim(),r=document.getElementById('rr').value,
+    extra=document.getElementById('rt').value.trim(),er=document.getElementById('re');
   er.textContent='';
   if(!c||!r){er.textContent=t('reportNeed');return}
   try{
     const cf=document.querySelector('#cf-rpt-widget [name="cf-turnstile-response"]')?.value;
     const cap=getReportCapToken()||getCapToken();
-    const headers={'Content-Type':'application/json'}; if(cf)headers['X-CF-Turnstile-Token']=cf; if(cap)headers['X-CAP-Token']=cap;
+    const headers={'Content-Type':'application/json'};if(cf)headers['X-CF-Turnstile-Token']=cf;if(cap)headers['X-CAP-Token']=cap;
     const res=await fetch('/api/report',{method:'POST',headers,body:JSON.stringify({short_code:c,reason:r,custom_text:extra,cap_token:cap,cf_turnstile_response:cf})});
-    const d=await res.json();
-    if(!res.ok){if(handleCaptchaError(d)){er.textContent=d.error==='captcha_escalation_required'?t('captchaStrictRetry'):t('captchaRetry');return}er.textContent=friendlyError(d.error)||t('reportFail');return}
+    const d=await safeJSON(res);
+    if(!res.ok){
+      if(handleCaptchaError(d)){er.textContent=d.error==='captcha_escalation_required'?t('captchaStrictRetry'):t('captchaRetry');return}
+      er.textContent=friendlyError(d.error)||t('reportFail');return;
+    }
     document.getElementById('rok').style.display='block';
     resetCaptchaState();
-    setTimeout(cr,2000);
-  }catch(e){er.textContent=t('reportNet')}
+    setTimeout(cr,1800);
+  }catch(_){er.textContent=t('reportNet')}
 }
 
 if(window.matchMedia)matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>{if((localStorage.getItem('sl_pub_theme')||'system')==='system')applyTheme('system')});
+window.addEventListener('keydown',e=>{if(e.key==='Escape')cr()});
 window.addEventListener('load',lc);
 </script>
 </body>

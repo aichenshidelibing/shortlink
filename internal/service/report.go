@@ -104,12 +104,21 @@ func (s *ReportService) Submit(ctx context.Context, shortCode, reason, customTex
 	}
 
 	s.mu.Lock()
+	now := time.Now()
+	minInterval := time.Duration(cfg.MinInterval) * time.Second
+	if len(s.lastReport) > 1000 {
+		for k, ts := range s.lastReport {
+			if now.Sub(ts) >= minInterval {
+				delete(s.lastReport, k)
+			}
+		}
+	}
 	last, exists := s.lastReport[ip]
-	if exists && time.Since(last) < time.Duration(cfg.MinInterval)*time.Second {
+	if exists && now.Sub(last) < minInterval {
 		s.mu.Unlock()
 		return fmt.Errorf("please wait before submitting another report")
 	}
-	s.lastReport[ip] = time.Now()
+	s.lastReport[ip] = now
 	s.mu.Unlock()
 
 	link, err := s.repo.GetByCode(ctx, shortCode)
@@ -129,7 +138,9 @@ func (s *ReportService) Submit(ctx context.Context, shortCode, reason, customTex
 		return err
 	}
 
-	s.log.Info("report submitted", zap.String("code", shortCode), zap.String("reason", reason))
+	if s.log != nil {
+		s.log.Info("report submitted", zap.String("code", shortCode), zap.String("reason", reason))
+	}
 	return nil
 }
 
@@ -146,7 +157,13 @@ func (s *ReportService) Handle(ctx context.Context, id uint64, approved bool, ha
 	reports, _ := s.repo.ListReports(ctx, -1)
 	for _, r := range reports {
 		if r.ID == id {
-			s.bot.UpdateStatsOnManual(ctx, r.ReporterIP, approved)
+			if s.bot != nil {
+				stats := s.bot.UpdateStatsOnManual(ctx, r.ReporterIP, approved)
+				cfg := s.currentConfig()
+				if !approved && stats != nil && cfg.AutoBanAfter > 0 && stats.RejectedCount >= int64(cfg.AutoBanAfter) {
+					_ = s.repo.BanReporter(ctx, r.ReporterIP, "auto-ban: repeated rejected reports")
+				}
+			}
 			break
 		}
 	}
@@ -169,11 +186,13 @@ func (s *ReportService) ApproveAndDelete(ctx context.Context, id uint64, linkSvc
 		return fmt.Errorf("report not found")
 	}
 
-	if err := linkSvc.Delete(ctx, target.ShortCode); err != nil {
+	if err := linkSvc.Delete(ctx, target.ShortCode); err != nil && s.log != nil {
 		s.log.Warn("delete reported link failed", zap.Error(err))
 	}
 
-	s.bot.UpdateStatsOnManual(ctx, target.ReporterIP, true)
+	if s.bot != nil {
+		s.bot.UpdateStatsOnManual(ctx, target.ReporterIP, true)
+	}
 	return s.repo.UpdateReportStatus(ctx, id, 1, "manual")
 }
 

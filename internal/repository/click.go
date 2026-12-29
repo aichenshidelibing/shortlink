@@ -27,7 +27,8 @@ func (r *ClickRepository) GetStats(ctx context.Context, linkID uint64, days int)
 	var timeline []model.DailyStat
 	var geo []model.GeoStat
 
-	startDate := time.Now().AddDate(0, 0, -days).Format("2006-01-02")
+	startTime := time.Now().UTC().AddDate(0, 0, -days)
+	startDate := startTime.Format("2006-01-02")
 
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT DATE(clicked_at) as date, COUNT(*) as count
@@ -40,7 +41,6 @@ func (r *ClickRepository) GetStats(ctx context.Context, linkID uint64, days int)
 		return nil, nil, err
 	}
 
-	startTime := time.Now().AddDate(0, 0, -days).Format("2006-01-02 15:04:05")
 	err = r.db.WithContext(ctx).Raw(`
 		SELECT country as country, COUNT(*) as count
 		FROM clicks
@@ -72,14 +72,14 @@ func (r *ClickRepository) GroupByField(ctx context.Context, linkID uint64, days 
 		return nil, nil
 	}
 	var out []model.GroupedStat
-	startTime := time.Now().AddDate(0, 0, -days).Format("2006-01-02 15:04:05")
+	startTime := time.Now().UTC().AddDate(0, 0, -days)
 	err := r.db.WithContext(ctx).Raw("SELECT "+field+" as name, COUNT(*) as count FROM clicks WHERE link_id = ? AND clicked_at >= ? AND "+field+" <> '' GROUP BY "+field+" ORDER BY count DESC LIMIT 20", linkID, startTime).Scan(&out).Error
 	return out, err
 }
 
 func (r *ClickRepository) GroupByHour(ctx context.Context, linkID uint64, days int) ([]model.HourlyStat, error) {
 	var out []model.HourlyStat
-	startTime := time.Now().AddDate(0, 0, -days).Format("2006-01-02 15:04:05")
+	startTime := time.Now().UTC().AddDate(0, 0, -days)
 	err := r.db.WithContext(ctx).Raw("SELECT hour as hour, COUNT(*) as count FROM clicks WHERE link_id = ? AND clicked_at >= ? GROUP BY hour ORDER BY hour", linkID, startTime).Scan(&out).Error
 	return out, err
 }

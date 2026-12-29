@@ -82,7 +82,11 @@ func (s *CaptchaService) Decide(ctx context.Context, action CaptchaAction, ip st
 	}
 	if s != nil && s.cache != nil {
 		if _, err := s.cache.Get(ctx, s.escalationKey(action, ip)); err == nil {
-			return CaptchaDecision{Required: true, Provider: "turnstile", Reason: "risk_escalated"}
+			escProvider := cfg.EscalationProvider
+			if escProvider == "" {
+				escProvider = "turnstile"
+			}
+			return CaptchaDecision{Required: true, Provider: escProvider, Reason: "risk_escalated"}
 		}
 	}
 	return CaptchaDecision{Required: true, Provider: cfg.NormalProvider, Reason: "normal"}
@@ -193,7 +197,7 @@ func captchaActive(cfg *config.CaptchaConfig) bool {
 	if cfg == nil || !cfg.Enabled {
 		return false
 	}
-	return cfg.Provider == "cap"
+	return cfg.Provider == "cap" || cfg.Provider == "turnstile"
 }
 
 func (s *CaptchaService) failureKey(action CaptchaAction, ip string) string {

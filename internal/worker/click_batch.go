@@ -14,7 +14,6 @@ type ClickWorker struct {
 	mu        sync.Mutex
 	clickRepo *repository.ClickRepository
 	buffer    []*model.Click
-	ticker    *time.Ticker
 	log       *zap.Logger
 }
 
@@ -22,20 +21,20 @@ func NewClickWorker(clickRepo *repository.ClickRepository, log *zap.Logger) *Cli
 	return &ClickWorker{
 		clickRepo: clickRepo,
 		buffer:    make([]*model.Click, 0, 100),
-		ticker:    time.NewTicker(5 * time.Second),
 		log:       log,
 	}
 }
 
 func (w *ClickWorker) Start(ctx context.Context) {
 	go func() {
-		defer w.ticker.Stop()
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				w.flush()
 				return
-			case <-w.ticker.C:
+			case <-ticker.C:
 				w.flush()
 			}
 		}
@@ -72,7 +71,7 @@ func (w *ClickWorker) flushBatch(batch []*model.Click) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	if err := w.clickRepo.CreateBatch(ctx, batch); err != nil {
+	if err := w.clickRepo.CreateBatch(ctx, batch); err != nil && w.log != nil {
 		w.log.Warn("flush clicks failed", zap.Error(err), zap.Int("count", len(batch)))
 	}
 }

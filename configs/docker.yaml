@@ -14,7 +14,7 @@ captcha:
   escalation_provider: turnstile
   failure_threshold: 3
   risk_window_seconds: 600
-  cap: {site_key: "", secret_key: "", verify_url: "http://cap:3000//siteverify", api_endpoint: "/cap//"}
+  cap: {site_key: "", secret_key: "", verify_url: "", api_endpoint: ""}
   playcaptcha: {enabled: false, site_key: "", secret_key: "", endpoint: ""}
 notification:
   feishu: {enabled: false, webhook: "", secret: ""}

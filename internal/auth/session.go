@@ -27,7 +27,7 @@ func (s *SessionManager) Create(w http.ResponseWriter, r *http.Request, adminID 
 	sig := s.sign(payload)
 	token := base64.URLEncoding.EncodeToString([]byte(payload)) + "." + base64.URLEncoding.EncodeToString(sig)
 
-	isSecure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+	isSecure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
@@ -72,8 +72,14 @@ func (s *SessionManager) Validate(r *http.Request) (int, error) {
 		return 0, fmt.Errorf("invalid payload")
 	}
 
-	adminID, _ := strconv.Atoi(fields[0])
-	expires, _ := strconv.ParseInt(fields[1], 10, 64)
+	adminID, err := strconv.Atoi(fields[0])
+	if err != nil {
+		return 0, fmt.Errorf("invalid admin id")
+	}
+	expires, err := strconv.ParseInt(fields[1], 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid expiry")
+	}
 
 	if time.Now().Unix() > expires {
 		return 0, fmt.Errorf("session expired")

@@ -106,6 +106,9 @@ func (h *Hashids) Encode(numbers []int64) string {
 	alphabet := h.alphabet
 	numbersHash := int64(0)
 	for i, n := range numbers {
+		if n < 0 {
+			n = -n
+		}
 		numbersHash += n % int64(i+100)
 	}
 
@@ -114,6 +117,9 @@ func (h *Hashids) Encode(numbers []int64) string {
 
 	alphabetRunes := []rune(alphabet)
 	for i, n := range numbers {
+		if n < 0 {
+			n = -n
+		}
 		salt := string(lottery) + h.salt + string(alphabetRunes[i%len(alphabetRunes)])
 		alphabet = h.consistentShuffle(alphabet, salt)
 		last := h.hash(n, alphabet)
@@ -125,13 +131,14 @@ func (h *Hashids) Encode(numbers []int64) string {
 		}
 	}
 
-	if len(result) < h.minLength {
-		guardIdx := (numbersHash + int64([]rune(result)[0])) % int64(len([]rune(h.guards)))
-		guard := string([]rune(h.guards)[guardIdx])
+	if len(result) < h.minLength && len(h.guards) > 0 {
+		guardRunes := []rune(h.guards)
+		guardIdx := (numbersHash + int64([]rune(result)[0])) % int64(len(guardRunes))
+		guard := string(guardRunes[guardIdx])
 		result = guard + result
-		if len(result) < h.minLength {
-			guardIdx = (numbersHash + int64([]rune(result)[2])) % int64(len([]rune(h.guards)))
-			guard = string([]rune(h.guards)[guardIdx])
+		if len(result) < h.minLength && len([]rune(result)) > 2 {
+			guardIdx = (numbersHash + int64([]rune(result)[2])) % int64(len(guardRunes))
+			guard = string(guardRunes[guardIdx])
 			result += guard
 		}
 	}

@@ -2,6 +2,7 @@ package crypto
 
 import (
 	"encoding/base64"
+	"fmt"
 	"strings"
 )
 
@@ -42,7 +43,7 @@ func (m *CryptoManager) Decrypt(cipher string) (string, error) {
 		payload := cipher[len(strongPrefix):]
 		parts := strings.SplitN(payload, ":", 2)
 		if len(parts) != 2 {
-			return "", nil
+			return "", fmt.Errorf("malformed v2 ciphertext")
 		}
 		return m.strong.DecryptString(parts[1], parts[0])
 	}
@@ -58,11 +59,11 @@ func (m *CryptoManager) Decrypt(cipher string) (string, error) {
 // TryDecrypt tries to decrypt, returns original string on failure.
 func (m *CryptoManager) TryDecrypt(cipher string) string {
 	plain, err := m.Decrypt(cipher)
-	if err != nil || plain == "" {
-		// If base64 decode fails, it might be plaintext already
-		// Try weak directly
-		if p, e := m.weak.Decrypt(cipher); e == nil {
-			return p
+	if err != nil {
+		if !strings.HasPrefix(cipher, strongPrefix) {
+			if p, e := m.weak.Decrypt(cipher); e == nil {
+				return p
+			}
 		}
 		return cipher
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 )
 
@@ -25,7 +26,7 @@ func (t *TelegramNotifier) Send(ctx context.Context, message string) error {
 	url := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", t.botToken)
 	payload := map[string]string{
 		"chat_id":    t.chatID,
-		"text":       message,
+		"text":       html.EscapeString(message),
 		"parse_mode": "HTML",
 	}
 
@@ -36,7 +37,7 @@ func (t *TelegramNotifier) Send(ctx context.Context, message string) error {
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := noticeHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}

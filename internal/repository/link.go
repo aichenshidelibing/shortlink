@@ -44,8 +44,10 @@ func (r *LinkRepository) CodeExists(ctx context.Context, code string) (bool, err
 	}
 	// Also check recycled codes
 	var rcount int64
-	r.db.WithContext(ctx).Model(&model.RecycledCode{}).Where("short_code = ? AND releases_at > ?", code, time.Now()).Count(&rcount)
-	return count > 0 || rcount > 0, err
+	if err := r.db.WithContext(ctx).Model(&model.RecycledCode{}).Where("short_code = ? AND releases_at > ?", code, time.Now()).Count(&rcount).Error; err != nil {
+		return false, err
+	}
+	return count > 0 || rcount > 0, nil
 }
 
 func (r *LinkRepository) UpdateURL(ctx context.Context, code string, urlEnc, nonce []byte) error {
@@ -107,11 +109,14 @@ func (r *LinkRepository) MarkUsed(ctx context.Context, code string) (bool, error
 // ── Recycled codes ──
 
 func (r *LinkRepository) AddRecycled(ctx context.Context, code string, clickCount int64, cooldownDays int) error {
+	// Remove any expired recycle record for this code before inserting.
+	_ = r.db.WithContext(ctx).Where("short_code = ?", code).Delete(&model.RecycledCode{}).Error
+	now := time.Now()
 	rc := &model.RecycledCode{
 		ShortCode:  code,
 		ClickCount: clickCount,
-		DeletedAt:  time.Now(),
-		ReleasesAt: time.Now().Add(time.Duration(cooldownDays) * 24 * time.Hour),
+		DeletedAt:  now,
+		ReleasesAt: now.Add(time.Duration(cooldownDays) * 24 * time.Hour),
 	}
 	return r.db.WithContext(ctx).Create(rc).Error
 }
@@ -157,6 +162,10 @@ func (r *LinkRepository) IsReportBanned(ctx context.Context, ipHash string) (boo
 }
 
 func (r *LinkRepository) BanReporter(ctx context.Context, ipHash, reason string) error {
+	var existing model.ReportBan
+	if err := r.db.WithContext(ctx).Where("ip_hash = ?", ipHash).First(&existing).Error; err == nil {
+		return nil
+	}
 	ban := &model.ReportBan{IPHash: ipHash, Reason: reason}
 	return r.db.WithContext(ctx).Create(ban).Error
 }

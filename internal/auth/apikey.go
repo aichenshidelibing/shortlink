@@ -3,12 +3,15 @@ package auth
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 )
 
 func GenerateAPIKey() string {
 	b := make([]byte, 32)
-	rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		panic("crypto/rand failed: " + err.Error())
+	}
 	return "sl_" + hex.EncodeToString(b)
 }
 
@@ -18,5 +21,6 @@ func HashAPIKey(key string) string {
 }
 
 func VerifyAPIKey(key, hash string) bool {
-	return HashAPIKey(key) == hash
+	computed := HashAPIKey(key)
+	return subtle.ConstantTimeCompare([]byte(computed), []byte(hash)) == 1
 }
