@@ -13,6 +13,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "deploy.sh").read_text()
 NAME_HELPER = SOURCE[SOURCE.index("compose_project_name() {"):SOURCE.index("mysql_data_volume_exists() {")]
 BUILDX_HELPER = SOURCE[SOURCE.index("ensure_buildx() {"):SOURCE.index("ensure_docker() {")]
+SAFELINE_HELPER = (
+    SOURCE[SOURCE.index("validate_port() {"):SOURCE.index("detect_compose() {")]
+    + "\ngencode() { printf '123456'; }\n"
+    + SOURCE[SOURCE.index("validate_ipv4() {"):SOURCE.index("configure_http_bind() {")]
+)
 DOCKER = shutil.which("docker")
 HAS_COMPOSE = bool(DOCKER) and subprocess.run(
     [DOCKER, "compose", "version"], capture_output=True, timeout=15,
@@ -359,6 +364,127 @@ class ComposeImageNames(unittest.TestCase):
                     )
                     self.assertNotEqual(result.returncode, 0)
                     self.assertNotIn("invalid reference format", result.stderr)
+
+
+class SafeLineNetworkDetection(unittest.TestCase):
+    def run_safeline(self, script, *, extra_bin=None):
+        env = dict(os.environ)
+        env.pop("BASH_ENV", None)
+        if extra_bin is not None:
+            env["PATH"] = str(extra_bin) + ":" + env.get("PATH", "")
+        return subprocess.run(
+            [BASH, "-c", "set -e\n" + SAFELINE_HELPER + "\n" + script],
+            env=env, text=True, capture_output=True, timeout=15,
+        )
+
+    def test_ipv4_validation_and_safeline_blacklist(self):
+        for ip in ("172.30.0.1", "172.22.222.1", "172.17.0.1", "10.0.0.1", "192.168.1.10"):
+            with self.subTest(valid_ip=ip):
+                res = self.run_safeline(f'validate_ipv4 "{ip}" && ! is_safeline_invalid_ip "{ip}"')
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+        for bad in ("0.0.0.0", "127.0.0.1", "127.0.1.1", "169.254.1.1", "::1", ""):
+            with self.subTest(disallowed_ip=bad):
+                res = self.run_safeline(f'is_safeline_invalid_ip "{bad}"')
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+        for malformed in ("256.0.0.1", "172.30.0", "not-an-ip"):
+            with self.subTest(malformed=malformed):
+                res = self.run_safeline(f'! validate_ipv4 "{malformed}"')
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_detect_safeline_container_prefers_tengine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = pathlib.Path(tmp)
+            mock_docker = bindir / "docker"
+            mock_docker.write_text(
+                "#!/usr/bin/env bash\n"
+                'if [ "$1" = "ps" ]; then printf "safeline-mgt\\nsafeline-tengine\\nredis\\n"; exit 0; fi\n'
+                "exit 1\n"
+            )
+            mock_docker.chmod(0o755)
+            res = self.run_safeline("detect_safeline_container", extra_bin=bindir)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.strip(), "safeline-tengine")
+
+    def test_collect_candidates_prioritizes_safeline_gateway_and_excludes_loopback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = pathlib.Path(tmp)
+            mock_docker = bindir / "docker"
+            mock_docker.write_text(
+                "#!/usr/bin/env bash\n"
+                'case "$1" in\n'
+                '  inspect) echo "172.22.222.1 127.0.0.1" ;;\n'
+                '  network)\n'
+                '    if [ "$2" = "ls" ]; then printf "safeline-ce\\nbridge\\n"\n'
+                '    elif [ "$5" = "safeline-ce" ]; then echo "172.30.0.1"\n'
+                '    else echo "172.17.0.1"\n'
+                '    fi ;;\n'
+                'esac\n'
+            )
+            mock_docker.chmod(0o755)
+            mock_ip = bindir / "ip"
+            mock_ip.write_text(
+                "#!/usr/bin/env bash\n"
+                'printf "1: lo inet 127.0.0.1/8\\n2: eth0 inet 93.184.216.34/24\\n3: eth1 inet 10.0.0.5/24\\n4: bad inet 0.0.0.0/0\\n"\n'
+            )
+            mock_ip.chmod(0o755)
+            res = self.run_safeline("collect_safeline_candidate_ips safeline-tengine", extra_bin=bindir)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            ips = res.stdout.strip().splitlines()
+            self.assertEqual(ips, ["172.22.222.1", "172.30.0.1", "172.17.0.1", "10.0.0.5", "93.184.216.34"])
+            self.assertNotIn("127.0.0.1", ips)
+            self.assertNotIn("0.0.0.0", ips)
+
+    def test_find_safeline_listen_ip_live_probe_and_fallback(self):
+        # Discover a real non-loopback IPv4 on this host if present so we can exercise
+        # the actual Python socket bind + HTTP probe handshake end-to-end.
+        probe = self.run_safeline("collect_safeline_candidate_ips ''")
+        host_ips = [line.strip() for line in probe.stdout.splitlines() if line.strip()]
+        bindable_ip = None
+        for ip in host_ips:
+            if self.run_safeline(f'host_can_bind_ipv4 "{ip}"').returncode == 0:
+                bindable_ip = ip
+                break
+        if not bindable_ip:
+            self.skipTest("no non-loopback bindable IPv4 interface on test host")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = pathlib.Path(tmp)
+            mock_docker = bindir / "docker"
+            # Mock docker: container exists, returns an unbindable fake IP first then the real bindable_ip;
+            # docker exec runs the probe shell snippet locally to verify the nonce handshake.
+            mock_docker.write_text(
+                "#!/usr/bin/env bash\n"
+                'case "$1" in\n'
+                '  ps) echo "safeline-tengine" ;;\n'
+                f'  inspect) echo "198.51.100.254 {bindable_ip}" ;;\n'
+                '  network)\n'
+                '    if [ "$2" = "ls" ]; then echo "bridge"; else echo ""; fi ;;\n'
+                '  exec)\n'
+                '    shift 2\n'
+                '    exec "$@" ;;\n'
+                'esac\n'
+            )
+            mock_docker.chmod(0o755)
+            res = self.run_safeline("find_safeline_listen_ip", extra_bin=bindir)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.strip(), bindable_ip)
+
+            # When docker exec fails (e.g. firewall blocks container), exit code 2 returns fallback bindable IP.
+            mock_docker.write_text(
+                "#!/usr/bin/env bash\n"
+                'case "$1" in\n'
+                '  ps) echo "safeline-tengine" ;;\n'
+                f'  inspect) echo "{bindable_ip}" ;;\n'
+                '  network) echo "" ;;\n'
+                '  exec) exit 1 ;;\n'
+                'esac\n'
+            )
+            mock_docker.chmod(0o755)
+            res = self.run_safeline("set +e; ip=$(find_safeline_listen_ip); rc=$?; printf '%s:%s' \"$rc\" \"$ip\"", extra_bin=bindir)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.strip(), f"2:{bindable_ip}")
 
 
 if __name__ == "__main__":

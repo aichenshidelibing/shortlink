@@ -12,7 +12,8 @@
 - [公开配置、状态与验证码](#public-config)
 - [创建短链](#create-link)
 - [批量创建](#batch-create)
-- [用户自助管理](#manage-link)
+- [API Key 短链管理、统计与预检（/api/v1 扩展）](#v1-manage)
+- [用户自助管理（编辑令牌）](#manage-link)
 - [访问短链与举报](#redirect-report)
 - [管理后台 API](#admin-api)
 - [Python 与 JavaScript 示例](#sdk-examples)
@@ -27,8 +28,8 @@
 
 1. 启动 Shortlink，确认能访问站点首页。
 2. 从启动日志中的 `Admin suffix` 或通知消息取得当前管理后缀，访问 `/{suffix}/` 登录后台。
-3. 在 API Keys 中创建密钥。单条创建需要 `links:create`，批量创建还需要 `links:batch_create`。
-4. 使用 `X-API-Key` 请求头调用 `/api/v1`，保存响应中的短链及管理凭据。
+3. 在 API Keys 中创建密钥，按需勾选权限（如 `links:create`、`links:batch_create`、`links:read_own`、`links:update_own`、`links:delete_own`、`stats:read_own` 或 `*`）。
+4. 使用 `X-API-Key` 或 `Authorization: Bearer` 请求头调用 `/api/v1`，保存响应中的短链及管理凭据。
 
 ```bash
 # 站点根地址，不要带 /api 或管理后缀。
@@ -52,6 +53,10 @@ curl --fail-with-body -sS "$BASE_URL/api/v1/links" \
     "short_url": "http://127.0.0.1:8080/xk3Ab8",
     "edit_token": "0123456789abcdef0123456789abcdef",
     "manage_url": "http://127.0.0.1:8080/manage?code=xk3Ab8&token=0123456789abcdef0123456789abcdef",
+    "expires_at": "2026-12-30T12:00:00Z",
+    "has_password": false,
+    "is_once": false,
+    "created_at": "2026-12-29T12:00:00Z",
     "qr_show_direct": true,
     "qr_text": "",
     "qr_template": "classic",
@@ -87,7 +92,7 @@ flowchart TD
 - **短码**：从 `a-zA-Z0-9` 中使用 `crypto/rand` 随机取字符，默认 6 位，后台可调整为 4–12 位。查询已有短码和回收冷却记录，避开保留路径与当前管理后缀，最多尝试 10 次。自定义短码默认 4–32 位字母、数字、`_`、`-`，也须通过冲突检查。当前创建路径使用随机短码，仓库中的 Hashids/Snowflake 辅助代码不参与此流程。
 - **持久化**：MySQL 保存短码、AES-GCM 加密后的目标 URL、nonce、有效期、密码哈希、一次性状态、风险标记及编辑令牌。
 - **密码**：使用 bcrypt 哈希；`visibility=2` 只是元数据，实际密码校验依据 `password` 生成的哈希。
-- **编辑令牌**：16 字节随机数编码为 32 位十六进制字符串。后续管理通过「短码 + 编辑令牌」定位记录，API Key 不能替代它。
+- **编辑令牌与归属隔离**：16 字节随机数编码为 32 位十六进制字符串。任何持有「短码 + 编辑令牌」的用户都可通过 `/api/links/{code}/manage` 管理该单条短链；由 API Key 创建的短链同时会记录 `created_by_api_key_id`，该 API Key 本身也可直接通过 `/api/v1/links/{code}` 读取、修改、查看统计或删除名下短链（无法跨 Key 越权访问）。
 - **二维码**：后端返回样式和文字等元数据，公开页在浏览器中编码 `short_url`。当前没有独立二维码图片下载 API，第三方可使用自己的二维码库。
 
 ### 2.2 访问：检查状态后返回重定向
@@ -165,23 +170,27 @@ API Key 的 `denied_domains` 优先于该 Key 的 `allowed_domains`；全局域�
 
 | 场景 | 凭据 | 接口 |
 | --- | --- | --- |
-| 自动化创建 | `X-API-Key: sl_...` | `/api/v1/links`、`/api/v1/links/batch` |
+| 自动化创建与名下管理 | `X-API-Key: sl_...` 或 `Authorization: Bearer sl_...` | `/api/v1/*` |
 | 管理自己的一条短链 | 创建响应中的 `edit_token` | `/api/links/{code}/manage` |
 | 管理整个站点 | 登录取得的 `sl_session` Cookie | `/{suffix}/api/...` |
 
-API Key 仅接受 `X-API-Key`，不接受 `Authorization: Bearer` 或查询参数。把 Key 附加到 `/api/links` 不会启用 Key 鉴权，必须调用 `/api/v1`。Key 不应嵌入公开网页 JavaScript。
+API Key 支持 `X-API-Key: sl_...` 与 `Authorization: Bearer sl_...` 两种请求头（同时传入时优先取 `X-API-Key`），不支持查询参数。把 Key 附加到 `/api/links` 不会启用 Key 鉴权，必须调用 `/api/v1`。Key 不应嵌入公开网页 JavaScript。
 
 管理员 Session 有效期 2 小时，Cookie 设置 `HttpOnly`、`SameSite=Strict`，HTTPS 时还设置 `Secure`。动态管理后缀会轮换，脚本须使用当前值，不能通过内部 `/__admin` 别名调用。
 
 ### 3.3 权限、域名与额度
 
-| 权限 | 已实现用途 |
-| --- | --- |
-| `links:create` | 单条创建 |
-| `links:batch_create` | 批量创建 |
-| `*` | 匹配所有已检查权限 |
+| 权限 | 已实现用途 | 是否扣减创建配额 |
+| --- | --- | --- |
+| `links:create` | 单条创建（`POST /api/v1/links`）；亦可用于短码/URL 预检 | 创建扣 1 次；预检不扣 |
+| `links:batch_create` | 批量创建（`POST /api/v1/links/batch`） | 按 `items` 数量扣减 |
+| `links:read_own` | 名下短链列表、单条详情（`GET /api/v1/links`、`GET /api/v1/links/{code}`）及短码/URL 预检 | 不扣减 |
+| `links:update_own` | 修改名下短链（`PATCH /api/v1/links/{code}`） | 不扣减 |
+| `links:delete_own` | 单条及批量删除名下短链（`DELETE /api/v1/links/{code}`、`POST /api/v1/links/batch-delete`） | 不扣减 |
+| `stats:read_own` | 查看名下短链点击统计（`GET /api/v1/links/{code}/stats`） | 不扣减 |
+| `*` | 匹配所有已检查权限 | 同各接口规则 |
 
-新 Key 未指定或传入空权限列表时，默认 `links:create`。当前版本对空权限数据也兼容单条创建，因此不能靠空数组禁用 Key，应吊销或删除。其他权限名称即使保存，也不会新增列表、删除、统计等 `/api/v1` 路由。
+新 Key 未指定或传入空权限列表时，默认 `links:create`。当前版本对空权限数据也兼容单条创建，因此不能靠空数组禁用 Key，应吊销或删除。`GET /api/v1/me` 对任意有效未过期未吊销的 Key 均可调用，无需额外权限。
 
 `allowed_domains` / `denied_domains` 是逗号或换行分隔的字符串。`example.com` 和 `*.example.com` 当前都会匹配该域名及其子域名。创建时检查；通过编辑令牌修改该 Key 创建的链接目标时，还会读取原 Key 检查域名、是否过期或吊销。
 
@@ -191,7 +200,7 @@ API Key 仅接受 `X-API-Key`，不接受 `Authorization: Bearer` 或查询参�
 | `quota_per_day` | 服务进程本地时间格式化的日期窗口 |
 | `quota_per_month` | 服务进程本地时间格式化的月份窗口 |
 
-请提交非负整数，`0` 表示不限。当前采用预扣：单条先扣 1 次；批量先扣 1 次，再补扣 `items` 数减 1。失败请求和未继续处理的项目也可能消耗额度；各窗口和批量补扣不具备整体回滚，不能按成功数推断剩余额度。配额存储错误和额度超限当前都返回 `429`；没有剩余额度或重置时间响应字段。
+请提交非负整数，`0` 表示不限。当前采用预扣（仅作用于创建与批量创建接口，读取/更新/删除/统计/预检不扣配额）：单条先扣 1 次；批量先扣 1 次，再补扣 `items` 数减 1。失败请求和未继续处理的项目也可能消耗额度；各窗口和批量补扣不具备整体回滚。配额存储错误和额度超限当前都返回 `429`；随时可通过 `GET /api/v1/me` 查询当前各窗口的 `limit`、`used` 与 `remaining`（`remaining: -1` 表示不限）。
 
 另有按 IP 和路径计数的限速，默认创建每分钟 10 次，其他路径每分钟 60 次，可在后台调整；持有 Key 也受该限制。
 
@@ -361,6 +370,9 @@ curl --fail-with-body -sS "$BASE_URL/api/v1/links/batch" \
         "short_url":"http://127.0.0.1:8080/docs-a",
         "edit_token":"0123456789abcdef0123456789abcdef",
         "manage_url":"http://127.0.0.1:8080/manage?code=docs-a&token=0123456789abcdef0123456789abcdef",
+        "expires_at":"2026-12-30T12:00:00Z",
+        "has_password":false,
+        "is_once":false,
         "qr_show_direct":true,
         "qr_text":"",
         "qr_template":"classic",
@@ -379,13 +391,151 @@ curl --fail-with-body -sS "$BASE_URL/api/v1/links/batch" \
 - 批量不是数据库事务，不提供整批回滚或幂等键；不能仅凭 HTTP `200` 判断全部成功，也不应在超时后直接重发整批。
 - 额度在逐项处理前按提交数量预扣，限制见 [第 3 节](#conventions)。
 
+<a id="v1-manage"></a>
+
+## 7. API Key 短链管理、统计与预检（`/api/v1` 扩展）
+
+以下接口均接受 `X-API-Key: sl_...` 或 `Authorization: Bearer sl_...`，不消耗创建额度，且所有短链操作严格限制在**当前 API Key 创建的短链**内。
+
+### 7.1 查询当前 Key 信息与实时配额
+
+```http
+GET /api/v1/me
+```
+
+```bash
+curl --fail-with-body -sS "$BASE_URL/api/v1/me" \
+  -H "Authorization: Bearer $API_KEY"
+```
+
+返回 `id`、`name`、`purpose`、`key_prefix`、`key_fingerprint`、`permissions`、`allowed_domains`、`denied_domains`、`expires_at`、`last_used_at`、`created_at` 以及 `quotas`（`minute`/`day`/`month` 的 `limit`、`used`、`remaining`，不限时 `remaining` 为 `-1`）：
+
+```json
+{
+  "code": 200,
+  "data": {
+    "id": 1,
+    "name": "automation",
+    "purpose": "文档站短链",
+    "key_prefix": "sl_a1b2c3d4",
+    "key_fingerprint": "9f8e7d6c5b4a",
+    "permissions": ["links:create", "links:read_own", "links:update_own", "links:delete_own", "stats:read_own"],
+    "allowed_domains": "example.com",
+    "denied_domains": "",
+    "expires_at": null,
+    "quotas": {
+      "minute": {"limit": 20, "used": 2, "remaining": 18},
+      "day": {"limit": 1000, "used": 15, "remaining": 985},
+      "month": {"limit": 0, "used": 0, "remaining": -1}
+    }
+  }
+}
+```
+
+### 7.2 分页列表与搜索名下短链
+
+```http
+GET /api/v1/links?page=1&size=20&q=example.com&status=active
+```
+
+需 `links:read_own`。查询参数：
+
+| 参数 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `page` | int | `1` | 页码（从 1 开始） |
+| `size` | int | `20` | 每页数量（`1~100`，超出回退 20） |
+| `q` | string | 空 | 模糊搜索 `short_code`、`normalized_host`、`qr_text` |
+| `status` | string | 空 | 过滤状态：`active`（启用且未过期）、`disabled`（已禁用）、`expired`（已过期） |
+
+返回 `data.list`、`data.total`、`data.page`、`data.size`。每项包含解密后的 `url`、`short_code`、`short_url`、`normalized_host`、`click_count`、`has_password`、`is_once`、`used_at`、`status`、`visibility`、`expires_at`、`risk_score`、`risk_level`、`requires_confirm`、`qr_text`、`qr_template`、`created_at`、`updated_at`。
+
+### 7.3 获取名下单条短链详情
+
+```http
+GET /api/v1/links/{code}
+```
+
+需 `links:read_own`。短链不存在或不属于当前 API Key 时返回 `404`。
+
+### 7.4 更新名下短链（支持启停与局部更新）
+
+```http
+PATCH /api/v1/links/{code}
+Content-Type: application/json
+```
+
+需 `links:update_own`。支持全部自助管理字段，额外支持 `status`（`0` 禁用 / `1` 启用）：
+
+```bash
+curl --fail-with-body -sS -X PATCH "$BASE_URL/api/v1/links/xk3Ab8" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data '{"url":"https://example.com/v2","status":0,"ttl":604800}'
+```
+
+成功返回 `200` 及更新后的完整短链对象（结构同 `GET /api/v1/links/{code}`）。未提交的字段保持原值；更新 `url` 时会重新校验敏感词、域名策略和风险等级。
+
+### 7.5 单条删除与批量删除名下短链
+
+```http
+DELETE /api/v1/links/{code}
+POST /api/v1/links/batch-delete
+```
+
+需 `links:delete_own`。
+
+```bash
+# 单条删除
+curl --fail-with-body -sS -X DELETE "$BASE_URL/api/v1/links/xk3Ab8" \
+  -H "Authorization: Bearer $API_KEY"
+
+# 批量删除（最多 50 条）
+curl --fail-with-body -sS "$BASE_URL/api/v1/links/batch-delete" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data '{"codes":["xk3Ab8","docs-a"]}'
+```
+
+单条删除返回 `{"code":200,"data":{"message":"deleted","short_code":"xk3Ab8"}}`；批量删除返回 `total`、`deleted`、`failed` 与逐项 `results`（含 `short_code`、`ok`、失败时的 `error`）。删除不属于当前 Key 的短码会返回失败，不会影响他人数据。
+
+### 7.6 查询名下短链点击统计
+
+```http
+GET /api/v1/links/{code}/stats?days=30
+```
+
+需 `stats:read_own`。`days` 默认 `7`，自动钳制在 `1~90` 天。返回 `short_code`、`total_clicks`、`unique_countries`、`unique_visitors`、`timeline`、`geo`、`referrers`、`devices`、`browsers`、`os`、`hours`。
+
+### 7.7 预检短码可用性与 URL 策略
+
+```http
+GET /api/v1/codes/{code}/available
+POST /api/v1/urls/check
+```
+
+需 `links:create` 或 `links:read_own`（任一即可）。
+
+```bash
+# 检查自定义短码是否可用
+curl --fail-with-body -sS "$BASE_URL/api/v1/codes/docs2026/available" \
+  -H "Authorization: Bearer $API_KEY"
+# -> {"code":200,"data":{"code":"docs2026","available":true,"reason":""}}
+
+# 预检目标 URL（标准化 + 敏感词 + 域名策略 + 风险评分）
+curl --fail-with-body -sS "$BASE_URL/api/v1/urls/check" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data '{"url":"example.com/docs"}'
+# -> {"code":200,"data":{"allowed":true,"normalized_url":"https://example.com/docs","host":"example.com","risk_score":0,"risk_level":"safe","requires_confirm":false,"reasons":[]}}
+```
+
 <a id="manage-link"></a>
 
-## 7. 用户自助管理
+## 7.8 用户自助管理（编辑令牌）
 
 这些接口使用编辑令牌，不要求 API Key 或管理员 Session。只有创建响应会返回 `edit_token`，管理详情不会再次返回。公开管理页面地址为 `/manage?code=...&token=...`，持有完整管理链接即可操作。
 
-### 7.1 读取详情
+### 7.8.1 读取详情
 
 ```http
 GET /api/links/{code}/manage?token=<edit_token>
@@ -417,7 +567,7 @@ curl --fail-with-body -sS --get "$BASE_URL/api/links/$SHORT_CODE/manage" \
 
 `expires_at` 为 RFC3339 时间或 `null`。链接不存在或令牌无效返回 `404`。
 
-### 7.2 修改
+### 7.8.2 修改
 
 ```http
 PATCH /api/links/{code}/manage
@@ -444,7 +594,7 @@ curl --fail-with-body -sS -X PATCH "$BASE_URL/api/links/$SHORT_CODE/manage" \
 
 成功返回 `{"code":200,"data":{"message":"saved"}}`。缺失令牌、令牌不匹配或参数错误通常返回 `400`；原 API Key 失效或目标域名不满足其策略时，修改目标可返回 `403`。删除、修改等操作使用前请确认短码对应正确记录。
 
-### 7.3 删除
+### 7.8.3 删除
 
 ```http
 DELETE /api/links/{code}/manage
@@ -578,7 +728,8 @@ curl --fail-with-body -sS -b "$ADMIN_COOKIE_JAR" \
 | GET | `/totp` | 已登录后读取 `uri`、`account`、`issuer`、`verified` |
 | POST | `/totp/verify` | `{"code":"123456"}`，启用 TOTP |
 | GET | `/dashboard` | `total_links`、`total_clicks`、`pending_reports`、`active_bans` |
-| GET | `/links` | 查询 `page`（默认 1）、`size`（默认 20）；返回 `list`、`total` |
+| GET | `/links` | 查询 `page`（默认 1）、`size`（默认 20）、`q`（按短码搜索）、`status`（`active`/`disabled`/`expired`）；返回 `list`、`total` |
+| PATCH | `/links/{code}/status` | `{"status":0}` 禁用或 `{"status":1}` 启用短链 |
 | DELETE | `/links/{code}` | 删除短链 |
 | GET | `/apikeys` | 返回 Key 元数据数组，不含明文 Key |
 | POST | `/apikeys` | 创建 Key，字段见下节 |
@@ -586,7 +737,7 @@ curl --fail-with-body -sS -b "$ADMIN_COOKIE_JAR" \
 | PATCH | `/apikeys/{id}` | 修改 Key，字段见下节 |
 | POST | `/apikeys/{id}/revoke` | 吊销 Key |
 | DELETE | `/apikeys/{id}` | 删除 Key |
-| GET | `/stats/{code}` | 短链统计，累计点击量和近 7 日分布 |
+| GET | `/stats/{code}` | 短链统计，支持 `?days=7`（范围 `1~90` 天） |
 | GET | `/settings` | 当前后缀、短码长度、版本、`settings` JSON 字符串 |
 | PUT | `/settings` | `shortlink_length` 和/或 `settings` JSON 字符串 |
 | POST | `/settings/notification/test` | `{"provider":"webhook"}`，测试已保存通知配置 |
@@ -594,6 +745,12 @@ curl --fail-with-body -sS -b "$ADMIN_COOKIE_JAR" \
 | GET | `/bans` | 当前封禁列表 |
 | DELETE | `/bans/{id}` | 解封 |
 | POST | `/wordfilter/reload` | 重载敏感词 |
+| GET | `/wordfilter/rules` | 分页查询敏感词规则（支持 `page`、`size`、`q`） |
+| POST | `/wordfilter/rules` | 添加敏感词规则 `{"word":"...","level":1\|2\|3}` 并自动重载 |
+| DELETE | `/wordfilter/rules/{id}` | 删除敏感词规则并自动重载 |
+| GET | `/wordfilter/whitelist` | 查看敏感词白名单 |
+| POST | `/wordfilter/whitelist` | 添加白名单 `{"pattern":"...","is_regex":false}` 并自动重载 |
+| DELETE | `/wordfilter/whitelist/{id}` | 删除白名单规则并自动重载 |
 | GET | `/status` | DB、Redis、运行时和资源状态 |
 | GET | `/reports` | 查询 `status`，默认 0 待处理，1 已通过，2 已驳回，-1 全部 |
 | POST | `/reports/{id}` | `action`：`approve_delete`、`reject`、`ban_reporter` |
@@ -604,7 +761,7 @@ curl --fail-with-body -sS -b "$ADMIN_COOKIE_JAR" \
 | PATCH | `/domains/{id}` | 修改域名对象 |
 | DELETE | `/domains/{id}` | 删除域名 |
 
-短链列表每项含 `short_code`、`expires_at`、`has_password`、`click_count`、`created_at`，不返回解密后的目标 URL。统计返回 `short_code`、`total_clicks`、`unique_countries`、`unique_visitors`、`timeline`、`geo`、`referrers`、`devices`、`browsers`、`os`、`hours`。统计异步写入，最新访问可能有延迟。
+短链列表每项含 `short_code`、`status`、`is_once`、`risk_level`、`expires_at`、`has_password`、`click_count`、`created_at`，不返回解密后的目标 URL。统计返回 `short_code`、`total_clicks`、`unique_countries`、`unique_visitors`、`timeline`、`geo`、`referrers`、`devices`、`browsers`、`os`、`hours`。统计异步写入，最新访问可能有延迟。另提供轻量探针 `GET /healthz` 返回 `{"status":"ok","version":"..."}`。
 
 ### 9.3 API Key 的创建、查看和修改
 
@@ -756,10 +913,10 @@ console.log('管理链接（请私密保存）:', result.data.manage_url);
 调用排查：
 
 1. **公开创建只返回 `428`**：先获取配置并完成验证码；自动化任务改用已授权的 API Key 路由。
-2. **Key 有效但返回 `403`**：确认接口所需权限，批量必须有 `links:batch_create`；同时核对目标域名限制。
+2. **Key 有效但返回 `403`**：确认接口所需权限（如批量创建需要 `links:batch_create`，查询/修改/删除/统计名下短链需要 `links:read_own` / `links:update_own` / `links:delete_own` / `stats:read_own`）；同时核对目标域名限制。
 3. **二维码请求失败**：默认可能禁止自定义，先读 `qr_allow_user_customize`，不要默认提交非空模板/文字。
 4. **返回短链域名/协议不对**：用公网访问域名发请求，并检查可信代理配置及转发头；后台“默认域名”目前不负责改写返回值。
-5. **修改链接失败**：使用 `edit_token`，不是 API Key；若修改目标，还需检查创建它的 Key 是否失效及域名策略。
+5. **修改或删除链接失败**：通过 `/api/links/{code}/manage` 操作需使用 `edit_token`；通过 `/api/v1/links/{code}` 操作需使用创建该短链的同一把 API Key 且具备 `links:update_own` / `links:delete_own` 权限。若修改目标，还需检查 Key 有效性及域名策略。
 6. **请求超时**：当前没有幂等键，重复 POST 可能创建重复链接；自定义短码能发现冲突，但不能保证重试会拿到丢失的编辑令牌。
 7. **浏览器跨域失败**：应用未提供通用 CORS 中间件及预检路由。推荐同源调用或通过自己的服务端接入，不把 Key 暴露到前端。
 

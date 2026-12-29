@@ -367,6 +367,7 @@ func main() {
 	r.Use(middleware.RateLimit(cacheRepo, &cfg.RateLimit))
 
 	publicHandler := api.NewPublicHandler(linkSvc, apiKeySvc, noticeSvc, wordFilterSvc, banSvc, adminSvc, reportSvc, modSvc, safeScanner, statusSvc, cfg)
+	publicHandler.SetStatsService(statsSvc)
 	redirectHandler := api.NewRedirectHandler(linkSvc, linkRepo, clickRepo, clickWorker, strong, statsSvc)
 	adminHandler := api.NewAdminHandler(adminSvc, linkSvc, apiKeySvc, statsSvc, banSvc, wordFilterSvc, noticeSvc, reportSvc, modSvc, auditSvc, domainSvc, captchaSvc, auth.NewSessionManager(cfg.Admin.SessionSecret))
 	adminHandler.SetTrustedProxy(cfg.Server.TrustedProxy)
@@ -377,6 +378,9 @@ func main() {
 	r.StaticFile("/help", "./web/public/dist/help.html")
 
 	// Public API
+	r.GET("/healthz", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok", "version": version.Get()})
+	})
 	mountCapProxy(r, os.Getenv("CAP_INTERNAL_URL"))
 	r.GET("/api/config", publicHandler.GetConfig)
 	r.GET("/api/status", publicHandler.PublicStatus)
@@ -390,8 +394,17 @@ func main() {
 	apiV1 := r.Group("/api/v1")
 	apiV1.Use(middleware.APIKeyAuth(apiKeySvc))
 	{
+		apiV1.GET("/me", publicHandler.GetAPIKeyMe)
+		apiV1.GET("/links", middleware.RequireAPIKeyReadPermission(apiKeySvc, "links:read_own"), publicHandler.ListOwnLinks)
 		apiV1.POST("/links", middleware.RequireAPIKeyPermission(apiKeySvc, "links:create"), publicHandler.CreateLink)
 		apiV1.POST("/links/batch", middleware.RequireAPIKeyPermission(apiKeySvc, "links:batch_create"), publicHandler.BatchCreateLinks)
+		apiV1.POST("/links/batch-delete", middleware.RequireAPIKeyReadPermission(apiKeySvc, "links:delete_own"), publicHandler.BatchDeleteOwnLinks)
+		apiV1.GET("/links/:code", middleware.RequireAPIKeyReadPermission(apiKeySvc, "links:read_own"), publicHandler.GetOwnLink)
+		apiV1.PATCH("/links/:code", middleware.RequireAPIKeyReadPermission(apiKeySvc, "links:update_own"), publicHandler.UpdateOwnLink)
+		apiV1.DELETE("/links/:code", middleware.RequireAPIKeyReadPermission(apiKeySvc, "links:delete_own"), publicHandler.DeleteOwnLink)
+		apiV1.GET("/links/:code/stats", middleware.RequireAPIKeyReadPermission(apiKeySvc, "stats:read_own"), publicHandler.GetOwnLinkStats)
+		apiV1.GET("/codes/:code/available", middleware.RequireAPIKeyReadPermission(apiKeySvc, "links:create", "links:read_own"), publicHandler.CheckCodeAvailable)
+		apiV1.POST("/urls/check", middleware.RequireAPIKeyReadPermission(apiKeySvc, "links:create", "links:read_own"), publicHandler.CheckURLPolicy)
 	}
 
 	// Bootstrap the admin suffix. Route wiring below is anchored at a fixed
@@ -431,6 +444,7 @@ func main() {
 			authd.POST("/totp/verify", adminHandler.VerifyTOTP)
 			authd.GET("/dashboard", adminHandler.Dashboard)
 			authd.GET("/links", adminHandler.ListLinks)
+			authd.PATCH("/links/:code/status", adminHandler.SetLinkStatus)
 			authd.DELETE("/links/:code", adminHandler.DeleteLink)
 			authd.GET("/apikeys", adminHandler.ListAPIKeys)
 			authd.POST("/apikeys", adminHandler.CreateAPIKey)
@@ -446,6 +460,12 @@ func main() {
 			authd.GET("/bans", adminHandler.ListBans)
 			authd.DELETE("/bans/:id", adminHandler.Unban)
 			authd.POST("/wordfilter/reload", adminHandler.ReloadWordFilter)
+			authd.GET("/wordfilter/rules", adminHandler.ListWordRules)
+			authd.POST("/wordfilter/rules", adminHandler.CreateWordRule)
+			authd.DELETE("/wordfilter/rules/:id", adminHandler.DeleteWordRule)
+			authd.GET("/wordfilter/whitelist", adminHandler.ListWordWhiteList)
+			authd.POST("/wordfilter/whitelist", adminHandler.CreateWordWhiteList)
+			authd.DELETE("/wordfilter/whitelist/:id", adminHandler.DeleteWordWhiteList)
 			authd.GET("/status", adminHandler.SystemStatus)
 			// Reports
 			authd.GET("/reports", adminHandler.ListReports)

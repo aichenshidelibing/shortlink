@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"shortlink/internal/model"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -34,6 +35,39 @@ func (r *LinkRepository) GetByCodeAndToken(ctx context.Context, code, token stri
 		return nil, err
 	}
 	return &link, nil
+}
+
+func (r *LinkRepository) GetByCodeAndAPIKey(ctx context.Context, code string, apiKeyID uint64) (*model.Link, error) {
+	var link model.Link
+	if err := r.db.WithContext(ctx).Where("short_code = ? AND created_by_api_key_id = ?", code, apiKeyID).First(&link).Error; err != nil {
+		return nil, err
+	}
+	return &link, nil
+}
+
+func (r *LinkRepository) ListByAPIKey(ctx context.Context, apiKeyID uint64, query, statusFilter string, offset, limit int) ([]model.Link, int64, error) {
+	var links []model.Link
+	var total int64
+
+	db := r.db.WithContext(ctx).Model(&model.Link{}).Where("created_by_api_key_id = ?", apiKeyID)
+	if q := strings.TrimSpace(query); q != "" {
+		like := "%" + q + "%"
+		db = db.Where("short_code LIKE ? OR normalized_host LIKE ? OR qr_text LIKE ?", like, like, like)
+	}
+	now := time.Now()
+	switch strings.ToLower(strings.TrimSpace(statusFilter)) {
+	case "active":
+		db = db.Where("status = 1 AND (expires_at IS NULL OR expires_at > ?)", now)
+	case "disabled":
+		db = db.Where("status = 0")
+	case "expired":
+		db = db.Where("expires_at IS NOT NULL AND expires_at <= ?", now)
+	}
+	if err := db.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	err := db.Order("created_at DESC").Offset(offset).Limit(limit).Find(&links).Error
+	return links, total, err
 }
 
 func (r *LinkRepository) CodeExists(ctx context.Context, code string) (bool, error) {
@@ -72,11 +106,30 @@ func (r *LinkRepository) DeleteExpired(ctx context.Context) (int64, error) {
 }
 
 func (r *LinkRepository) List(ctx context.Context, offset, limit int) ([]model.Link, int64, error) {
+	return r.ListFiltered(ctx, "", "", offset, limit)
+}
+
+func (r *LinkRepository) ListFiltered(ctx context.Context, query, statusFilter string, offset, limit int) ([]model.Link, int64, error) {
 	var links []model.Link
 	var total int64
 
 	db := r.db.WithContext(ctx).Model(&model.Link{})
-	db.Count(&total)
+	if q := strings.TrimSpace(query); q != "" {
+		like := "%" + q + "%"
+		db = db.Where("short_code LIKE ?", like)
+	}
+	now := time.Now()
+	switch strings.ToLower(strings.TrimSpace(statusFilter)) {
+	case "active":
+		db = db.Where("status = 1 AND (expires_at IS NULL OR expires_at > ?)", now)
+	case "disabled":
+		db = db.Where("status = 0")
+	case "expired":
+		db = db.Where("expires_at IS NOT NULL AND expires_at <= ?", now)
+	}
+	if err := db.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
 	err := db.Order("created_at DESC").Offset(offset).Limit(limit).Find(&links).Error
 	return links, total, err
 }

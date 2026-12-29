@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"shortlink/internal/model"
+	"strings"
 
 	"gorm.io/gorm"
 )
@@ -19,6 +20,20 @@ func (r *WordRepository) ListRules(ctx context.Context) ([]model.WordRule, error
 	var rules []model.WordRule
 	err := r.db.WithContext(ctx).Where("enabled = ?", true).Find(&rules).Error
 	return rules, err
+}
+
+func (r *WordRepository) ListRulesPage(ctx context.Context, query string, offset, limit int) ([]model.WordRule, int64, error) {
+	var rules []model.WordRule
+	var total int64
+	db := r.db.WithContext(ctx).Model(&model.WordRule{})
+	if q := strings.TrimSpace(query); q != "" {
+		db = db.Where("word LIKE ?", "%"+q+"%")
+	}
+	if err := db.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	err := db.Order("id DESC").Offset(offset).Limit(limit).Find(&rules).Error
+	return rules, total, err
 }
 
 func (r *WordRepository) CreateRule(ctx context.Context, rule *model.WordRule) error {

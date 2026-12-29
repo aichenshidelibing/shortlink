@@ -416,13 +416,15 @@ createApp({
     const adminCaptchaEpoch = ref(0), adminCaptchaReady = ref(false), adminCapEndpoint = ref('');
     const dash = reactive({ tl: 0, tc: 0, pr: 0, ab: 0 });
     const st = reactive({ db: '...', redis: '...', uptime: '', goroutines: 0, mem_alloc: 0, mem_heap: 0, mem_sys: 0, mem_stack: 0, num_gc: 0, last_gc_seconds: -1, go_version: '', version: '', suffix: '', cpu_count: 0, container_mem: 0, container_limit: 0, container_pct: 0, container_limit_known: false, host_total: 0, host_used: 0, host_avail: 0, host_pct: 0, load1: '-', load5: '-', load15: '-', disk_total: 0, disk_used: 0, disk_free: 0, disk_pct: 0 });
-    const links = ref([]), linksPage = ref(1), linksSize = 20, linksTotal = ref(0);
-    const statsModal = reactive({ open: false, loading: false, code: '', data: null });
-    const keys = ref([]), bans = ref([]), reports = ref([]), auditLogs = ref([]), auditPage = ref(1), auditTotal = ref(0), domains = ref([]);
-    const keyModal = reactive({ open:false, saving:false, name:'', purpose:'', permissions:['links:create'], quota_per_minute:0, quota_per_day:0, quota_per_month:0, allowed_domains:'', denied_domains:'', expires_at:'' });
+    const links = ref([]), linksPage = ref(1), linksSize = 20, linksTotal = ref(0), linksQuery = ref(''), linksStatus = ref('');
+    const statsModal = reactive({ open: false, loading: false, code: '', days: 7, data: null });
+    const keys = ref([]), bans = ref([]), reports = ref([]), reportFilter = ref(0), auditLogs = ref([]), auditPage = ref(1), auditTotal = ref(0), domains = ref([]);
+    const wordRules = ref([]), wordRulesPage = ref(1), wordRulesTotal = ref(0), wordRulesQuery = ref(''), newWord = reactive({ word: '', level: 1 });
+    const wordWhitelist = ref([]), newWhite = reactive({ pattern: '', is_regex: false });
+    const keyModal = reactive({ open:false, saving:false, id:null, name:'', purpose:'', permissions:['links:create'], quota_per_minute:0, quota_per_day:0, quota_per_month:0, allowed_domains:'', denied_domains:'', expires_at:'' });
     const keyReveal = reactive({ open:false, api_key:'', key_fingerprint:'', id:null });
     const domainModal = reactive({ open:false, saving:false, id:null, hostname:'', purpose:'public', is_default:false, force_https:true, enabled:true });
-    const keyPerms = ['links:create','links:batch_create','stats:read_own','*'];
+    const keyPerms = ['links:create','links:batch_create','links:read_own','links:update_own','links:delete_own','stats:read_own','*'];
     const totpUri = ref(''), totpCode = ref(''), totpVerified = ref(false), totpLoading = ref(false);
     const s = reactive({
       suffix: '', shortlink_length: 6,
@@ -637,14 +639,29 @@ createApp({
     const ldLinks = async (page = linksPage.value) => {
       linksPage.value = Math.max(1, page);
       try {
-        const d = await api(b('/api/links?page=' + linksPage.value + '&size=' + linksSize));
+        const qs = new URLSearchParams({ page: String(linksPage.value), size: String(linksSize) });
+        if (linksQuery.value.trim()) qs.set('q', linksQuery.value.trim());
+        if (linksStatus.value) qs.set('status', linksStatus.value);
+        const d = await api(b('/api/links?' + qs.toString()));
         linksTotal.value = d.total || 0;
         links.value = (d.list||[]).map(l=>({...l,created_at:fmtTime(l.created_at),expires_label:l.expires_at?fmtTime(l.expires_at):L('永不过期','Never')}));
       } catch(e){ handleSessionExpired(e); }
     };
-    const openLinkStats = async (code) => {
-      statsModal.open = true; statsModal.loading = true; statsModal.code = code; statsModal.data = null;
-      try { statsModal.data = await api(b('/api/stats/' + encodeURIComponent(code))); }
+    const copyShortLink = async (code) => {
+      try { await navigator.clipboard.writeText(location.origin + '/' + code); ElMessage.success(L('已复制短链','Short URL copied')); }
+      catch(e){ ElMessage.error(L('复制失败','Copy failed')); }
+    };
+    const toggleLinkStatus = async (l) => {
+      const nextStatus = l.status === 0 ? 1 : 0;
+      try {
+        await api(b('/api/links/' + encodeURIComponent(l.short_code) + '/status'), { method:'PATCH', body: JSON.stringify({ status: nextStatus }) });
+        ElMessage.success(nextStatus === 1 ? L('已启用','Enabled') : L('已禁用','Disabled'));
+        ldLinks();
+      } catch(e){ if(!handleSessionExpired(e)) ElMessage.error(e.message); }
+    };
+    const openLinkStats = async (code, days = 7) => {
+      statsModal.open = true; statsModal.loading = true; statsModal.code = code; statsModal.days = days; statsModal.data = null;
+      try { statsModal.data = await api(b('/api/stats/' + encodeURIComponent(code) + '?days=' + days)); }
       catch(e) { if(!handleSessionExpired(e)) ElMessage.error(e.message); statsModal.open = false; }
       finally { statsModal.loading = false; }
     };
@@ -657,15 +674,33 @@ createApp({
     };
     const ldKeys = async () => { try { keys.value = await api(b('/api/apikeys')) || []; } catch(e){ handleSessionExpired(e); } };
     const parsePerms = (raw) => { try { const arr=JSON.parse(raw||'[]'); return Array.isArray(arr)&&arr.length?arr:['links:create']; } catch(e) { return ['links:create']; } };
-    const openKeyModal = () => { Object.assign(keyModal,{open:true,saving:false,name:'',purpose:'',permissions:['links:create'],quota_per_minute:0,quota_per_day:0,quota_per_month:0,allowed_domains:'',denied_domains:'',expires_at:''}); };
+    const toLocalDateTimeInput = (iso) => {
+      if (!iso) return '';
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return '';
+      const pad = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+    const openKeyModal = (k = null) => {
+      if (k) {
+        Object.assign(keyModal,{open:true,saving:false,id:k.id,name:k.name||'',purpose:k.purpose||'',permissions:parsePerms(k.permissions_json),quota_per_minute:k.quota_per_minute||0,quota_per_day:k.quota_per_day||0,quota_per_month:k.quota_per_month||0,allowed_domains:k.allowed_domains||'',denied_domains:k.denied_domains||'',expires_at:toLocalDateTimeInput(k.expires_at)});
+      } else {
+        Object.assign(keyModal,{open:true,saving:false,id:null,name:'',purpose:'',permissions:['links:create','links:read_own'],quota_per_minute:0,quota_per_day:0,quota_per_month:0,allowed_domains:'',denied_domains:'',expires_at:''});
+      }
+    };
     const submitKey = async () => {
       if(!keyModal.name.trim()){ElMessage.error(L('请填写 Key 名称','Enter a key name'));return;}
       keyModal.saving=true;
       try {
-        const payload={name:keyModal.name.trim(),purpose:keyModal.purpose.trim(),permissions:keyModal.permissions.length?keyModal.permissions:['links:create'],quota_per_minute:Math.max(0,Number(keyModal.quota_per_minute)||0),quota_per_day:Math.max(0,Number(keyModal.quota_per_day)||0),quota_per_month:Math.max(0,Number(keyModal.quota_per_month)||0),allowed_domains:keyModal.allowed_domains.trim(),denied_domains:keyModal.denied_domains.trim()};
-        if(keyModal.expires_at) payload.expires_at=new Date(keyModal.expires_at).toISOString();
-        const d=await api(b('/api/apikeys'),{method:'POST',body:JSON.stringify(payload)});
-        keyModal.open=false; Object.assign(keyReveal,{open:true,api_key:d.api_key||'',key_fingerprint:d.key_fingerprint||'',id:d.id});
+        const payload={name:keyModal.name.trim(),purpose:keyModal.purpose.trim(),permissions:keyModal.permissions.length?keyModal.permissions:['links:create'],quota_per_minute:Math.max(0,Number(keyModal.quota_per_minute)||0),quota_per_day:Math.max(0,Number(keyModal.quota_per_day)||0),quota_per_month:Math.max(0,Number(keyModal.quota_per_month)||0),allowed_domains:keyModal.allowed_domains.trim(),denied_domains:keyModal.denied_domains.trim(),expires_at:keyModal.expires_at?new Date(keyModal.expires_at).toISOString():''};
+        if (keyModal.id) {
+          await api(b('/api/apikeys/' + keyModal.id), {method:'PATCH', body:JSON.stringify(payload)});
+          keyModal.open = false;
+          ElMessage.success(L('API Key 已更新','API key updated'));
+        } else {
+          const d=await api(b('/api/apikeys'),{method:'POST',body:JSON.stringify(payload)});
+          keyModal.open=false; Object.assign(keyReveal,{open:true,api_key:d.api_key||'',key_fingerprint:d.key_fingerprint||'',id:d.id});
+        }
         await ldKeys();
       } catch(e){ if(!handleSessionExpired(e)) ElMessage.error(e.message); }
       finally { keyModal.saving=false; }
@@ -680,6 +715,11 @@ createApp({
     const copyKey = async () => {
       try { await navigator.clipboard.writeText(keyReveal.api_key); ElMessage.success(L('已复制 API Key','API key copied')); }
       catch(e){ ElMessage.error(L('复制失败，请手动选择复制','Copy failed; select and copy manually')); }
+    };
+    const keyCurlSnippet = computed(() => `curl -fsS "${location.origin}/api/v1/links" -H "Authorization: Bearer ${keyReveal.api_key}" -H "Content-Type: application/json" -d '{"url":"https://example.com","ttl":86400}'`);
+    const copyKeyCurl = async () => {
+      try { await navigator.clipboard.writeText(keyCurlSnippet.value); ElMessage.success(L('已复制 cURL 示例','cURL snippet copied')); }
+      catch(e){ ElMessage.error(L('复制失败','Copy failed')); }
     };
     const revokeKey = async (id) => {
       try {
@@ -698,7 +738,39 @@ createApp({
     const ldBans = async () => { try { bans.value = await api(b('/api/bans')) || []; } catch(e){ handleSessionExpired(e); } };
     const doUnban = async (id) => { try { await api(b('/api/bans/'+id),{method:'DELETE'}); ElMessage.success(L('已解封','Unbanned')); ldBans(); ldDash(); } catch(e){ handleSessionExpired(e); } };
     const scrollToBans = () => { const el = document.getElementById('ban-list-panel'); if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'smooth' }); };
-    const ldReports = async () => { try { reports.value = await api(b('/api/reports?status=0')) || []; } catch(e){ handleSessionExpired(e); } };
+    const ldReports = async (status = reportFilter.value) => { reportFilter.value = status; try { reports.value = await api(b('/api/reports?status=' + status)) || []; } catch(e){ handleSessionExpired(e); } };
+    const ldWordRules = async (page = wordRulesPage.value) => {
+      wordRulesPage.value = Math.max(1, page);
+      try {
+        const qs = new URLSearchParams({ page: String(wordRulesPage.value), size: '20' });
+        if (wordRulesQuery.value.trim()) qs.set('q', wordRulesQuery.value.trim());
+        const d = await api(b('/api/wordfilter/rules?' + qs.toString()));
+        wordRules.value = d.list || []; wordRulesTotal.value = d.total || 0;
+      } catch(e){ handleSessionExpired(e); }
+    };
+    const addWordRule = async () => {
+      if (!newWord.word.trim()) { ElMessage.error(L('请输入敏感词（至少 2 个字符）','Enter a word (min 2 chars)')); return; }
+      try {
+        await api(b('/api/wordfilter/rules'), { method:'POST', body: JSON.stringify({ word: newWord.word.trim(), level: Number(newWord.level) || 1 }) });
+        newWord.word = ''; ElMessage.success(L('敏感词已添加并重载','Rule added & reloaded')); ldWordRules(1);
+      } catch(e){ if(!handleSessionExpired(e)) ElMessage.error(e.message); }
+    };
+    const delWordRule = async (id) => {
+      try { await api(b('/api/wordfilter/rules/' + id), { method:'DELETE' }); ElMessage.success(L('已删除','Deleted')); ldWordRules(); }
+      catch(e){ if(!handleSessionExpired(e)) ElMessage.error(e.message); }
+    };
+    const ldWordWhite = async () => { try { wordWhitelist.value = await api(b('/api/wordfilter/whitelist')) || []; } catch(e){ handleSessionExpired(e); } };
+    const addWordWhite = async () => {
+      if (!newWhite.pattern.trim()) { ElMessage.error(L('请输入白名单规则','Enter a whitelist pattern')); return; }
+      try {
+        await api(b('/api/wordfilter/whitelist'), { method:'POST', body: JSON.stringify({ pattern: newWhite.pattern.trim(), is_regex: !!newWhite.is_regex }) });
+        newWhite.pattern = ''; newWhite.is_regex = false; ElMessage.success(L('白名单已添加并重载','Whitelist added')); ldWordWhite();
+      } catch(e){ if(!handleSessionExpired(e)) ElMessage.error(e.message); }
+    };
+    const delWordWhite = async (id) => {
+      try { await api(b('/api/wordfilter/whitelist/' + id), { method:'DELETE' }); ElMessage.success(L('已删除','Deleted')); ldWordWhite(); }
+      catch(e){ if(!handleSessionExpired(e)) ElMessage.error(e.message); }
+    };
     const doHandle = async (id, action) => {
       try {
         await api(b('/api/reports/'+id),{method:'POST',body:JSON.stringify({action})});
@@ -894,7 +966,7 @@ createApp({
       if (p==='dashboard') ldDash();
       if (p==='links') ldLinks(1);
       if (p==='apikeys') ldKeys();
-      if (p==='security') { ldBans(); ldDash(); ldSettings(); }
+      if (p==='security') { ldBans(); ldDash(); ldSettings(); ldWordRules(1); ldWordWhite(); }
       if (p==='reports') ldReports();
       if (p==='settings') ldSettings();
       if (p==='status') ldDash();
@@ -921,13 +993,15 @@ createApp({
     const rateCreatePct = computed(() => Math.min(100, Math.round(Number(s.rate_create) || 0)));
     const rateRedirectPct = computed(() => Math.min(100, Math.round(Number(s.rate_redirect) || 0)));
     const linksPages = computed(() => Math.max(1, Math.ceil(linksTotal.value / linksSize)));
+    const wordRulesPages = computed(() => Math.max(1, Math.ceil(wordRulesTotal.value / 20)));
     const auditPages = computed(() => Math.max(1, Math.ceil(auditTotal.value / 30)));
     const maxCount = (arr) => Math.max(1, ...(arr || []).map(x => Number(x.count) || 0));
 
     return {
       isLogin,cp,loading,lu,lp,lt,le,loginTotpRequired,adminCaptchaRequired,adminCaptchaProvider,adminCaptchaEscalated,adminCaptchaEpoch,adminCaptchaReady,adminCapEndpoint,
-      dash,st,links,linksPage,linksTotal,linksPages,statsModal,openLinkStats,keys,bans,reports,totpUri,s,appVersion,
-      doLogin,doLogout,nav,refreshCurrent,pageHeader,ldLinks,delLink,ldKeys,openKeyModal,submitKey,revealKey,copyKey,revokeKey,delKey,
+      dash,st,links,linksPage,linksTotal,linksPages,linksQuery,linksStatus,copyShortLink,toggleLinkStatus,statsModal,openLinkStats,keys,bans,reports,reportFilter,totpUri,s,appVersion,
+      wordRules,wordRulesPage,wordRulesTotal,wordRulesPages,wordRulesQuery,newWord,ldWordRules,addWordRule,delWordRule,wordWhitelist,newWhite,ldWordWhite,addWordWhite,delWordWhite,
+      doLogin,doLogout,nav,refreshCurrent,pageHeader,ldLinks,delLink,ldKeys,openKeyModal,submitKey,revealKey,copyKey,keyCurlSnippet,copyKeyCurl,revokeKey,delKey,
       ldBans,doUnban,scrollToBans,ldReports,doHandle,doAuto,ldSettings,doSave,doSaveMessages,doSaveSecurityLimits,testNotification,doRotate,doReload,
       memPercent,rateCreatePct,rateRedirectPct,themeMode,lang,setThemeMode,setLang,tt,L,
       totpCode,totpVerified,totpLoading,doVerifyTOTP,addPublicMessage,removePublicMessage,
@@ -1103,23 +1177,45 @@ createApp({
         <!-- LINKS -->
         <div v-if="cp==='links'">
           <div class="alert alert-info">{{L('为保护用户隐私，管理员仅可查看短码、访问统计与元信息，无法查看加密存储的原始链接。','To protect user privacy, admins can only inspect short codes, click analytics, and metadata — never encrypted destination URLs.')}}</div>
+          <div class="panel" style="padding:14px 16px;margin-bottom:14px">
+            <div class="act-row" style="gap:10px">
+              <input class="tool-input" style="flex:1;min-width:180px" v-model="linksQuery" :placeholder="L('按短码搜索…','Search by short code…')" @keyup.enter="ldLinks(1)">
+              <select class="tool-select" style="height:38px" v-model="linksStatus" @change="ldLinks(1)">
+                <option value="">{{L('全部状态','All statuses')}}</option>
+                <option value="active">{{L('启用中','Active')}}</option>
+                <option value="disabled">{{L('已禁用','Disabled')}}</option>
+                <option value="expired">{{L('已过期','Expired')}}</option>
+              </select>
+              <button class="btn1" @click="ldLinks(1)">{{L('搜索','Search')}}</button>
+              <button class="btn4" v-if="linksQuery||linksStatus" @click="linksQuery='';linksStatus='';ldLinks(1)">{{L('重置','Reset')}}</button>
+            </div>
+          </div>
           <div class="table-wrap">
             <table>
-              <tr><th>{{L('短码','Code')}}</th><th>{{L('点击量','Clicks')}}</th><th>{{L('访问密码','Password')}}</th><th>{{L('过期时间','Expires')}}</th><th>{{L('创建时间','Created')}}</th><th>{{L('操作','Actions')}}</th></tr>
+              <tr><th>{{L('短码','Code')}}</th><th>{{L('状态','Status')}}</th><th>{{L('点击量','Clicks')}}</th><th>{{L('属性','Flags')}}</th><th>{{L('过期时间','Expires')}}</th><th>{{L('创建时间','Created')}}</th><th>{{L('操作','Actions')}}</th></tr>
               <tr v-for="l in links" :key="l.short_code">
                 <td><span class="tag">{{l.short_code}}</span></td>
+                <td><span :class="l.status===0?'pill-bad':'pill-ok'">{{l.status===0?L('已禁用','Disabled'):L('启用','Active')}}</span></td>
                 <td style="font-weight:700;font-family:var(--mono)">{{l.click_count}}</td>
-                <td><span :class="l.has_password?'pill-ok':'pill-muted'">{{l.has_password?L('已加密','Protected'):L('无','None')}}</span></td>
+                <td>
+                  <div class="act-row">
+                    <span :class="l.has_password?'pill-ok':'pill-muted'">{{l.has_password?L('密码','PW'):L('公开','Open')}}</span>
+                    <span v-if="l.is_once" class="tag">{{L('一次性','Once')}}</span>
+                    <span v-if="l.risk_level && l.risk_level!=='safe'" class="pill-bad">{{l.risk_level}}</span>
+                  </div>
+                </td>
                 <td style="color:var(--t2)">{{l.expires_label}}</td>
                 <td style="color:var(--t2)">{{l.created_at}}</td>
                 <td>
                   <div class="act-row">
-                    <button class="btn3 btn-sm" @click="openLinkStats(l.short_code)">{{L('统计','Stats')}}</button>
+                    <button class="btn4 btn-sm" @click="copyShortLink(l.short_code)">{{L('复制','Copy')}}</button>
+                    <button class="btn3 btn-sm" @click="openLinkStats(l.short_code,7)">{{L('统计','Stats')}}</button>
+                    <button class="btn3 btn-sm" @click="toggleLinkStatus(l)">{{l.status===0?L('启用','Enable'):L('禁用','Disable')}}</button>
                     <button class="btn2 btn-sm" @click="delLink(l.short_code)">{{L('删除','Delete')}}</button>
                   </div>
                 </td>
               </tr>
-              <tr v-if="links.length===0"><td colspan="6" class="empty">{{L('暂无短链数据','No short links yet')}}</td></tr>
+              <tr v-if="links.length===0"><td colspan="7" class="empty">{{L('暂无短链数据','No short links yet')}}</td></tr>
             </table>
           </div>
           <div class="pager" v-if="linksTotal > 0">
@@ -1135,30 +1231,49 @@ createApp({
             <div class="modal-card">
               <div class="panel-header">
                 <div class="panel-title">{{L('短链统计','Link Analytics')}} <span class="tag">{{statsModal.code}}</span></div>
-                <button class="btn4 btn-sm" @click="statsModal.open=false">{{L('关闭','Close')}}</button>
+                <div class="act-row">
+                  <button v-for="d in [7,30,90]" :key="d" :class="statsModal.days===d?'btn1 btn-sm':'btn3 btn-sm'" @click="openLinkStats(statsModal.code,d)">{{d}}{{L('天','d')}}</button>
+                  <button class="btn4 btn-sm" @click="statsModal.open=false">{{L('关闭','Close')}}</button>
+                </div>
               </div>
               <div v-if="statsModal.loading" class="empty">{{L('加载中…','Loading…')}}</div>
               <div v-else-if="statsModal.data">
                 <div class="stats" style="margin-bottom:16px">
                   <div class="stat accent"><div class="lbl">{{L('总点击','Total Clicks')}}</div><div class="val">{{statsModal.data.total_clicks||0}}</div></div>
-                  <div class="stat success"><div class="lbl">{{L('7日独立访客','7d Unique Visitors')}}</div><div class="val">{{statsModal.data.unique_visitors||0}}</div></div>
+                  <div class="stat success"><div class="lbl">{{statsModal.days}}{{L('日独立访客','d Unique Visitors')}}</div><div class="val">{{statsModal.data.unique_visitors||0}}</div></div>
                   <div class="stat"><div class="lbl">{{L('覆盖国家/地区','Countries')}}</div><div class="val">{{statsModal.data.unique_countries||0}}</div></div>
+                </div>
+                <div class="panel" style="padding:16px;margin-bottom:14px">
+                  <div class="section" style="margin-bottom:10px">{{L('每日趋势','Daily Trend')}}</div>
+                  <div v-if="!(statsModal.data.timeline||[]).length" class="hint">{{L('暂无数据','No data')}}</div>
+                  <div class="stat-mini-bars" v-else>
+                    <div class="stat-bar-row" v-for="t in statsModal.data.timeline" :key="t.date">
+                      <span class="name" style="font-family:var(--mono)">{{t.date}}</span>
+                      <div class="sec-bar"><div class="sec-bar-fill" :style="{width:(t.count/maxCount(statsModal.data.timeline)*100)+'%',background:'var(--accent)'}"></div></div>
+                      <span class="cnt">{{t.count}}</span>
+                    </div>
+                  </div>
                 </div>
                 <div class="frow">
                   <div class="panel" style="margin-bottom:0;padding:16px">
-                    <div class="section" style="margin-bottom:10px">{{L('地区分布','Top Geo')}}</div>
-                    <div v-if="!(statsModal.data.geo||[]).length" class="hint">{{L('暂无数据','No data')}}</div>
+                    <div class="section" style="margin-bottom:10px">{{L('地区 / 来源','Geo & Referrers')}}</div>
+                    <div v-if="!(statsModal.data.geo||[]).length && !(statsModal.data.referrers||[]).length" class="hint">{{L('暂无数据','No data')}}</div>
                     <div class="stat-mini-bars" v-else>
-                      <div class="stat-bar-row" v-for="g in statsModal.data.geo" :key="g.country">
+                      <div class="stat-bar-row" v-for="g in (statsModal.data.geo||[])" :key="'g-'+g.country">
                         <span class="name">{{g.country||'Unknown'}}</span>
                         <div class="sec-bar"><div class="sec-bar-fill" :style="{width:(g.count/maxCount(statsModal.data.geo)*100)+'%',background:'var(--accent)'}"></div></div>
                         <span class="cnt">{{g.count}}</span>
                       </div>
+                      <div class="stat-bar-row" v-for="rf in (statsModal.data.referrers||[])" :key="'r-'+rf.name">
+                        <span class="name">{{rf.name}}</span>
+                        <div class="sec-bar"><div class="sec-bar-fill" :style="{width:(rf.count/maxCount(statsModal.data.referrers)*100)+'%',background:'var(--success)'}"></div></div>
+                        <span class="cnt">{{rf.count}}</span>
+                      </div>
                     </div>
                   </div>
                   <div class="panel" style="margin-bottom:0;padding:16px">
-                    <div class="section" style="margin-bottom:10px">{{L('设备 / 浏览器','Devices & Browsers')}}</div>
-                    <div v-if="!(statsModal.data.devices||[]).length && !(statsModal.data.browsers||[]).length" class="hint">{{L('暂无数据','No data')}}</div>
+                    <div class="section" style="margin-bottom:10px">{{L('设备 / 浏览器 / 系统','Devices, Browsers & OS')}}</div>
+                    <div v-if="!(statsModal.data.devices||[]).length && !(statsModal.data.browsers||[]).length && !(statsModal.data.os||[]).length" class="hint">{{L('暂无数据','No data')}}</div>
                     <div class="stat-mini-bars" v-else>
                       <div class="stat-bar-row" v-for="d in (statsModal.data.devices||[])" :key="'d-'+d.name">
                         <span class="name">{{d.name}}</span>
@@ -1170,6 +1285,11 @@ createApp({
                         <div class="sec-bar"><div class="sec-bar-fill" :style="{width:(br.count/maxCount(statsModal.data.browsers)*100)+'%',background:'var(--warn)'}"></div></div>
                         <span class="cnt">{{br.count}}</span>
                       </div>
+                      <div class="stat-bar-row" v-for="o in (statsModal.data.os||[])" :key="'o-'+o.name">
+                        <span class="name">{{o.name}}</span>
+                        <div class="sec-bar"><div class="sec-bar-fill" :style="{width:(o.count/maxCount(statsModal.data.os)*100)+'%',background:'var(--accent)'}"></div></div>
+                        <span class="cnt">{{o.count}}</span>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1180,16 +1300,24 @@ createApp({
 
         <!-- REPORTS -->
         <div v-if="cp==='reports'">
-          <div style="margin-bottom:16px"><button class="btn1" @click="doAuto">{{L('运行 Bot 自动审核','Run Auto-Moderation Bot')}}</button></div>
-          <div v-if="reports.length===0" class="panel empty">{{L('暂无待处理举报，一切正常','No pending reports. Everything looks clean.')}}</div>
+          <div class="act-row" style="justify-content:space-between;margin-bottom:16px">
+            <div class="act-row">
+              <button v-for="opt in [{v:0,zh:'待处理',en:'Pending'},{v:1,zh:'已通过',en:'Approved'},{v:2,zh:'已驳回',en:'Rejected'},{v:-1,zh:'全部',en:'All'}]" :key="opt.v" :class="reportFilter===opt.v?'btn1 btn-sm':'btn3 btn-sm'" @click="ldReports(opt.v)">{{L(opt.zh,opt.en)}}</button>
+            </div>
+            <button class="btn1" @click="doAuto">{{L('运行 Bot 自动审核','Run Auto-Moderation Bot')}}</button>
+          </div>
+          <div v-if="reports.length===0" class="panel empty">{{L('当前筛选下暂无举报记录','No reports match this filter.')}}</div>
           <div v-for="r in reports" :key="r.id" class="report-row">
             <div class="ri">
-              <div class="code">{{r.short_code}}</div>
+              <div class="act-row" style="margin-bottom:4px">
+                <span class="code" style="margin-bottom:0">{{r.short_code}}</span>
+                <span :class="r.status===0?'pill-muted':r.status===1?'pill-ok':'pill-bad'">{{r.status===0?L('待处理','Pending'):r.status===1?L('已通过','Approved'):L('已驳回','Rejected')}}</span>
+              </div>
               <div style="font-size:13px;font-weight:650">{{r.reason==='mlm'?L('传销 / 直销','MLM / Scam'):r.reason==='porn'?L('色情内容','Adult / Porn'):r.reason==='fraud'?L('欺诈 / 钓鱼','Fraud / Phishing'):r.reason==='violence'?L('暴力 / 恐怖','Violence'):r.reason==='spam'?L('垃圾广告','Spam'):r.reason||L('其他','Other')}}</div>
               <div v-if="r.custom_text" class="hint" style="margin-top:3px">{{r.custom_text}}</div>
-              <div class="hint" style="margin-top:3px">{{fmtTime(r.created_at)}}</div>
+              <div class="hint" style="margin-top:3px">{{fmtTime(r.created_at)}}<span v-if="r.handled_by"> · {{L('处理：','Handled: ')}}{{r.handled_by}}</span></div>
             </div>
-            <div class="ra">
+            <div class="ra" v-if="r.status===0">
               <button class="btn1 btn-sm" @click="doHandle(r.id,'approve_delete')">{{L('确认并删除短链','Approve & Delete')}}</button>
               <button class="btn4 btn-sm" @click="doHandle(r.id,'reject')">{{L('驳回','Reject')}}</button>
               <button class="btn2 btn-sm" @click="doHandle(r.id,'ban_reporter')">{{L('封禁举报者','Ban Reporter')}}</button>
@@ -1199,34 +1327,39 @@ createApp({
 
         <!-- API KEYS -->
         <div v-if="cp==='apikeys'">
-          <div style="margin-bottom:16px"><button class="btn1" @click="openKeyModal">+ {{L('创建新 Key','Create API Key')}}</button></div>
+          <div style="margin-bottom:16px"><button class="btn1" @click="openKeyModal()">+ {{L('创建新 Key','Create API Key')}}</button></div>
           <div v-if="keyModal.open" class="panel">
-            <div class="panel-header"><div class="panel-title">{{L('创建 API Key','Create API Key')}}</div><button class="btn4 btn-sm" @click="keyModal.open=false">{{L('取消','Cancel')}}</button></div>
+            <div class="panel-header"><div class="panel-title">{{keyModal.id ? L('编辑 API Key','Edit API Key') : L('创建 API Key','Create API Key')}}</div><button class="btn4 btn-sm" @click="keyModal.open=false">{{L('取消','Cancel')}}</button></div>
             <div class="frow"><div class="fi"><label>{{L('名称','Name')}}</label><input v-model="keyModal.name" placeholder="CI / Production"></div><div class="fi"><label>{{L('用途','Purpose')}}</label><input v-model="keyModal.purpose" placeholder="Backend integration"></div></div>
             <div class="fi" style="margin-bottom:14px"><label>{{L('权限范围','Permissions')}}</label><div style="display:flex;gap:12px;flex-wrap:wrap"><label v-for="perm in keyPerms" :key="perm" style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--ink)"><input type="checkbox" v-model="keyModal.permissions" :value="perm" style="width:15px;height:15px">{{perm}}</label></div></div>
             <div class="frow"><div class="fi"><label>{{L('每分钟额度','Quota / min')}}</label><input type="number" min="0" v-model.number="keyModal.quota_per_minute"></div><div class="fi"><label>{{L('每日额度','Quota / day')}}</label><input type="number" min="0" v-model.number="keyModal.quota_per_day"></div><div class="fi"><label>{{L('每月额度','Quota / month')}}</label><input type="number" min="0" v-model.number="keyModal.quota_per_month"></div></div>
             <div class="frow"><div class="fi"><label>{{L('允许域名','Allowed domains')}}</label><input v-model="keyModal.allowed_domains" placeholder="example.com,*.example.org"></div><div class="fi"><label>{{L('禁止域名','Denied domains')}}</label><input v-model="keyModal.denied_domains" placeholder="bad.example"></div><div class="fi"><label>{{L('过期时间','Expires at')}}</label><input type="datetime-local" v-model="keyModal.expires_at"></div></div>
-            <div style="margin-top:14px"><button class="btn1" @click="submitKey" :disabled="keyModal.saving">{{keyModal.saving?L('创建中…','Creating…'):L('创建并显示 Key','Create & Reveal Key')}}</button></div>
+            <div style="margin-top:14px"><button class="btn1" @click="submitKey" :disabled="keyModal.saving">{{keyModal.saving?L('保存中…','Saving…'):(keyModal.id?L('保存修改','Save Changes'):L('创建并显示 Key','Create & Reveal Key'))}}</button></div>
           </div>
           <div v-if="keyReveal.open" class="panel" style="border-color:var(--accent)">
-            <div class="panel-header"><div class="panel-title">{{L('API Key 明文','API Key Secret')}}</div><button class="btn4 btn-sm" @click="keyReveal.open=false">{{L('关闭','Close')}}</button></div>
-            <p class="hint" style="margin-bottom:10px">{{L('任何具备后台访问权限的管理员均可再次查看该 Key；若怀疑泄露请立即吊销。','Authenticated admins can reveal this key again; revoke immediately if compromised.')}}</p>
+            <div class="panel-header"><div class="panel-title">{{L('API Key 明文与快速调用','API Key Secret & Quick Start')}}</div><button class="btn4 btn-sm" @click="keyReveal.open=false">{{L('关闭','Close')}}</button></div>
+            <p class="hint" style="margin-bottom:10px">{{L('支持 X-API-Key 或 Authorization: Bearer 请求头；若怀疑泄露请立即吊销。','Supports X-API-Key or Authorization: Bearer; revoke immediately if compromised.')}}</p>
             <input class="tool-input" style="width:100%;font-family:var(--mono)" readonly :value="keyReveal.api_key">
-            <div style="margin-top:10px"><button class="btn1 btn-sm" @click="copyKey">{{L('复制 API Key','Copy API Key')}}</button></div>
+            <div class="act-row" style="margin-top:10px;margin-bottom:12px">
+              <button class="btn1 btn-sm" @click="copyKey">{{L('复制 API Key','Copy API Key')}}</button>
+              <button class="btn3 btn-sm" @click="copyKeyCurl">{{L('复制 cURL 示例','Copy cURL')}}</button>
+            </div>
+            <div class="hint" style="font-family:var(--mono);background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-sm);padding:10px 12px;word-break:break-all">{{keyCurlSnippet}}</div>
           </div>
           <div class="table-wrap">
             <table>
-              <tr><th>{{L('名称','Name')}}</th><th>{{L('指纹','Fingerprint')}}</th><th>{{L('用途','Purpose')}}</th><th>{{L('权限','Scopes')}}</th><th>{{L('额度','Quota')}}</th><th>{{L('使用记录','Usage')}}</th><th>{{L('状态','Status')}}</th><th>{{L('操作','Actions')}}</th></tr>
+              <tr><th>{{L('名称','Name')}}</th><th>{{L('指纹','Fingerprint')}}</th><th>{{L('用途','Purpose')}}</th><th>{{L('权限','Scopes')}}</th><th>{{L('额度（分/日/月）','Quota (m/d/mo)')}}</th><th>{{L('使用记录','Usage')}}</th><th>{{L('状态','Status')}}</th><th>{{L('操作','Actions')}}</th></tr>
               <tr v-for="k in keys" :key="k.id">
                 <td style="font-weight:700">{{k.name}}</td>
                 <td><span class="tag">{{k.key_prefix||'legacy'}}…{{k.key_fingerprint||L('需重建','legacy')}}</span></td>
-                <td>{{k.purpose||'-'}}</td>
-                <td style="max-width:210px"><span v-for="p in parsePerms(k.permissions_json)" :key="p" class="tag" style="margin:2px">{{p}}</span></td>
-                <td>{{k.quota_per_day?L('日 ','day ')+k.quota_per_day:L('不限','Unlimited')}}</td>
+                <td>{{k.purpose||'-'}}<div v-if="k.allowed_domains||k.denied_domains" class="hint">{{k.allowed_domains?'✓ '+k.allowed_domains:''}} {{k.denied_domains?'✕ '+k.denied_domains:''}}</div></td>
+                <td style="max-width:220px"><span v-for="p in parsePerms(k.permissions_json)" :key="p" class="tag" style="margin:2px">{{p}}</span></td>
+                <td style="font-family:var(--mono);font-size:12px">{{k.quota_per_minute||'∞'}} / {{k.quota_per_day||'∞'}} / {{k.quota_per_month||'∞'}}</td>
                 <td style="font-size:12px;color:var(--t2)">{{L('创建','Created')}}: {{fmtTime(k.created_at)}}<br>{{L('最后使用','Last used')}}: {{fmtTime(k.last_used_at)}}</td>
                 <td><span :class="k.revoked?'pill-bad':'pill-ok'">{{k.revoked?L('已吊销','Revoked'):L('正常','Active')}}</span></td>
                 <td>
                   <div class="act-row">
+                    <button class="btn3 btn-sm" @click="openKeyModal(k)" :disabled="k.revoked">{{L('编辑','Edit')}}</button>
                     <button class="btn3 btn-sm" @click="revealKey(k)" :disabled="k.revoked">{{L('查看','Reveal')}}</button>
                     <button class="btn3 btn-sm" @click="revokeKey(k.id)" :disabled="k.revoked">{{L('吊销','Revoke')}}</button>
                     <button class="btn2 btn-sm" @click="delKey(k.id)">{{L('删除','Delete')}}</button>
@@ -1328,6 +1461,63 @@ createApp({
               </table>
             </div>
             <div v-else class="empty">{{L('当前无活跃 IP 封禁','No active IP bans')}}</div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title"><div class="dot" style="background:var(--warn)"></div>{{L('敏感词规则管理','Word Filter Rules')}} <span class="tag">{{wordRulesTotal}}</span></div>
+              <div class="act-row">
+                <input class="tool-input" style="height:34px;width:180px" v-model="wordRulesQuery" :placeholder="L('搜索敏感词…','Search words…')" @keyup.enter="ldWordRules(1)">
+                <button class="btn3 btn-sm" @click="ldWordRules(1)">{{L('搜索','Search')}}</button>
+              </div>
+            </div>
+            <div class="act-row" style="margin-bottom:14px">
+              <input class="tool-input" style="flex:1;min-width:180px" v-model="newWord.word" :placeholder="L('添加新敏感词（至少 2 字）','Add prohibited word (min 2 chars)')" @keyup.enter="addWordRule">
+              <select class="tool-select" style="height:38px" v-model.number="newWord.level">
+                <option :value="1">{{L('等级 1 · 拦截','Level 1 · Block')}}</option>
+                <option :value="2">{{L('等级 2 · 封禁 1h','Level 2 · Ban 1h')}}</option>
+                <option :value="3">{{L('等级 3 · 封禁 24h','Level 3 · Ban 24h')}}</option>
+              </select>
+              <button class="btn1" @click="addWordRule">+ {{L('添加敏感词','Add Rule')}}</button>
+            </div>
+            <div class="table-wrap" v-if="wordRules.length>0" style="box-shadow:none">
+              <table>
+                <tr><th>{{L('敏感词','Word')}}</th><th>{{L('等级','Level')}}</th><th>{{L('操作','Action')}}</th></tr>
+                <tr v-for="wr in wordRules" :key="wr.id">
+                  <td style="font-weight:700">{{wr.word}}</td>
+                  <td><span :class="wr.level>=3?'pill-bad':wr.level===2?'tag':'pill-muted'">L{{wr.level}}</span></td>
+                  <td><button class="btn2 btn-sm" @click="delWordRule(wr.id)">{{L('删除','Delete')}}</button></td>
+                </tr>
+              </table>
+            </div>
+            <div v-else class="empty" style="padding:20px">{{L('暂无匹配敏感词','No matching word rules')}}</div>
+            <div class="pager" v-if="wordRulesTotal > 20">
+              <span>{{L('共 ','Total ')}} {{wordRulesTotal}} {{L(' 条 · 第 ',' rules · Page ')}} {{wordRulesPage}} / {{wordRulesPages}}</span>
+              <div class="act-row">
+                <button class="btn3 btn-sm" :disabled="wordRulesPage<=1" @click="ldWordRules(wordRulesPage-1)">{{L('上一页','Prev')}}</button>
+                <button class="btn3 btn-sm" :disabled="wordRulesPage>=wordRulesPages" @click="ldWordRules(wordRulesPage+1)">{{L('下一页','Next')}}</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header"><div class="panel-title"><div class="dot" style="background:var(--success)"></div>{{L('敏感词白名单','Word Filter Whitelist')}}</div></div>
+            <div class="act-row" style="margin-bottom:14px">
+              <input class="tool-input" style="flex:1;min-width:180px" v-model="newWhite.pattern" :placeholder="L('输入精确词或正则表达式','Enter exact word or regex pattern')" @keyup.enter="addWordWhite">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--t2)"><input type="checkbox" v-model="newWhite.is_regex"> {{L('正则匹配','Regex')}}</label>
+              <button class="btn1" @click="addWordWhite">+ {{L('添加白名单','Add Whitelist')}}</button>
+            </div>
+            <div class="table-wrap" v-if="wordWhitelist.length>0" style="box-shadow:none">
+              <table>
+                <tr><th>{{L('规则','Pattern')}}</th><th>{{L('类型','Match')}}</th><th>{{L('操作','Action')}}</th></tr>
+                <tr v-for="wl in wordWhitelist" :key="wl.id">
+                  <td style="font-family:var(--mono);font-weight:650">{{wl.pattern}}</td>
+                  <td><span class="tag">{{wl.is_regex?'Regex':'Exact'}}</span></td>
+                  <td><button class="btn2 btn-sm" @click="delWordWhite(wl.id)">{{L('删除','Delete')}}</button></td>
+                </tr>
+              </table>
+            </div>
+            <div v-else class="empty" style="padding:20px">{{L('暂无白名单规则','No whitelist rules')}}</div>
           </div>
         </div>
 

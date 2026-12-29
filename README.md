@@ -11,13 +11,13 @@
 - **短链能力**：支持自定义短码、访问密码、过期时间、一次性链接、二维码展示。
 - **动态管理后台**：管理入口使用动态后缀，可手动/定时轮换，内部别名禁止直连。
 - **管理员安全**：固定管理员账号、bcrypt 密码、TOTP 双因素认证、Session Cookie。
-- **API Key 接入**：支持单条/批量创建、权限和额度控制；创建响应返回管理链接，便于后续修改或删除。参见 [API 文档](./API.md)。
+- **API Key 接入**：支持 `X-API-Key` 与 `Authorization: Bearer` 两种鉴权方式；提供完整的 `/api/v1` 开发者接口，覆盖单条/批量创建、名下短链分页查询与搜索、详情查看、更新启停、单条/批量删除、点击统计、短码可用性校验、URL 策略预检以及实时配额查询（`/api/v1/me`）。参见 [API 接入](#api-接入) 与 [完整 API 文档](./API.md)。
 - **通知系统**：支持飞书、Telegram、钉钉、企业微信、Bark、Discord、Email、通用 Webhook。
 - **用户消息公告**：后台可配置公开页消息，支持 info/success/warn/danger 等级和浅/深色主题。
 - **举报与审核**：公开页可举报短链，后台可人工处理或自动处理。
 - **安全防护**：AES-GCM 加密 URL/IP，TOTP secret 加密存储，DFA 敏感词检测，IP 限速封禁，Cap + Turnstile 自适应验证码。
 - **运行状态**：公开页和后台均可查看服务可用性/系统状态。
-- **网络隔离**：Docker Compose 默认仅绑定 `127.0.0.1`，建议通过 Nginx/Caddy 等反代对外暴露。
+- **网络隔离与雷池 WAF 支持**：Docker Compose 默认仅绑定 `127.0.0.1`；安装脚本内置 **雷池 WAF (SafeLine)** 双向连通性检查，可自动探测雷池容器可访问且宿主机可监听的网桥/内网 IP（避开雷池无法访问的 `127.0.0.1` 和 `0.0.0.0`）。
 
 ---
 
@@ -26,9 +26,11 @@
 ```text
 [Internet]
     ↓
-[Nginx / Caddy / Cloudflare]
+[Nginx / Caddy / 雷池 WAF (SafeLine) / Cloudflare]
     ↓  只需要反代 Shortlink 主服务域名
-[127.0.0.1:HTTP_PORT] → [Go App:8080]
+[HTTP_BIND:HTTP_PORT] → [Go App:8080]
+  ├─ 本机反代模式：127.0.0.1:HTTP_PORT
+  └─ 雷池 WAF 模式：自动探测的网桥/内网 IP（如 172.30.0.1 / 172.22.222.1 / 172.17.0.1）
                            ├─ /cap/*  →  内部反代到 Cap Standalone:3000
                            ├─ MySQL:3306（Docker 内网）
                            └─ Redis:6379（Docker 内网）
@@ -37,7 +39,7 @@
     └─ 仅绑定宿主机 127.0.0.1:CAP_HTTP_PORT，作为本机管理入口，不建议暴露公网
 ```
 
-默认 Compose 会把应用端口绑定到宿主机 `127.0.0.1`，避免绕过反代直接暴露后台。生产环境请在前面配置 HTTPS 反向代理。
+默认 Compose 会把应用端口绑定到宿主机 `127.0.0.1`，避免绕过反代直接暴露后台。如果前端接入容器化部署的 **雷池 WAF (SafeLine)**，可在 `deploy.sh` 中选择「雷池 WAF 模式」自动探测并监听雷池可达的宿主机网桥/内网 IP。生产环境请在前面配置 HTTPS 反向代理。
 
 > Cap 不需要单独准备公网域名。公开页面和 Cap widget/API 统一走 Shortlink 的同源路径 `/cap/`，你的公网反代只需要指向 Shortlink 主服务即可。Cap 控制台端口默认也是 `127.0.0.1` 随机高位端口，只用于本机管理。
 
@@ -126,9 +128,13 @@ bash deploy.sh
    - `ENCRYPTION_KEY`、`ADMIN_SESSION_SECRET`、数据库密码、Redis 密码、Hashids Salt、Cap Admin Key 等会自动生成。
    - 如果已经存在 `.env`，脚本会安全解析并复用其中的密钥，避免重复部署时破坏已有数据。
 
-4. **填写必要配置**
+4. **填写必要配置与监听地址**
    - 管理员密码：用户名固定为 `admin`。
-   - 对外访问端口：例如 `8080` 或 `18080`，默认只绑定 `127.0.0.1`。
+   - 对外访问端口：例如 `8080` 或 `18080`。
+   - 监听地址（`HTTP_BIND`）：
+     - **模式 1（默认）**：`127.0.0.1`，适合同机宿主机 Nginx / Caddy 反代。
+     - **模式 2（雷池 WAF / SafeLine）**：脚本会自动检测运行中的雷池容器（如 `safeline-tengine`），按优先级收集雷池网桥网关、Docker 网桥和宿主机私网 IP（自动排除 `127.0.0.1`、`0.0.0.0` 和链路本地地址），在宿主机临时绑定该 IP 启动探针，并从雷池容器内部发起实测 HTTP 请求，确认**雷池能访问且本机能监听**后写入 `HTTP_BIND`。
+     - **模式 3（自定义 IP）**：手动输入本机网卡 IPv4 地址（脚本会校验本机是否可绑定监听）。
    - 数据库用户名和数据库名。
    - Cap 本地管理端口：默认随机高位端口，并且只绑定 `127.0.0.1`，不要暴露公网。
 
@@ -166,7 +172,23 @@ Cap 公网页面/组件统一走 Shortlink 同域反代: /cap/
 
 通知渠道测试会发送一条包含 6 位验证码的测试消息，必须输入正确验证码后才会继续部署。若你选择跳过通知，后续可以通过日志查看管理后缀。
 
-#### 反向代理示例
+#### 雷池 WAF (SafeLine) 接入说明
+
+雷池 WAF 默认运行在独立的 Docker 容器网络中，**容器内部无法通过 `127.0.0.1` 或 `0.0.0.0` 访问宿主机端口**，因此需要让 Shortlink 监听在雷池容器能够直达的网桥/内网 IP（常见如 `172.30.0.1`、`172.22.222.1`、`172.17.0.1` 或宿主机内网网卡 IP）。
+
+1. **安装时自动配置**：运行 `bash deploy.sh`，脚本检测到雷池容器后会自动默认推荐选项 `2) 雷池 WAF (SafeLine) 模式`，并执行双向探测（检查本机可监听 + 雷池容器内部可访问）。
+2. **独立探测诊断**：无需重装，可随时单独检测当前机器上雷池可达且本机可监听的 IP：
+
+```bash
+bash deploy.sh check-safeline
+```
+
+3. **雷池后台配置上游服务器**：
+   - 在雷池控制台「防护应用」中添加站点，上游服务器填写部署输出的实际地址，例如：`http://172.22.222.1:18080`（或探测到的 `172.30.0.1:18080` / `172.17.0.1:18080`）。
+   - Shortlink 已默认信任 `10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16` 私网反代头，能够自动识别雷池转发的 `X-Forwarded-For` / `X-Forwarded-Host` / `X-Forwarded-Proto`。
+   - 如宿主机开启了 UFW / firewalld，请确保允许来自雷池 Docker 网桥到 `<HTTP_BIND>:<HTTP_PORT>` 的 TCP 访问，切勿将该端口直接开放到公网网卡。
+
+#### 反向代理示例（Nginx）
 
 生产环境建议只把 Shortlink 主服务暴露给公网，例如：
 
@@ -221,6 +243,9 @@ apt-get update && apt-get install -y docker-buildx
 ### 常用命令
 
 ```bash
+# 检测雷池 WAF 可访问且本机可监听的 IP
+bash deploy.sh check-safeline
+
 # 检查本体与全部镜像后按需升级；兼容 bash deploy.sh upgrade
 bash update.sh
 
@@ -358,27 +383,114 @@ docker compose up -d app
 
 ### API 接入
 
-完整说明见 **[API 文档与调用指南](./API.md)**，包括 [工作原理](./API.md#principles)、[鉴权与额度](./API.md#conventions)、[接口参数](./API.md#create-link)、[批量创建](./API.md#batch-create)、[自助管理](./API.md#manage-link)、[后台 API](./API.md#admin-api) 和 [Python / JavaScript 示例](./API.md#sdk-examples)。
+Shortlink 提供面向服务端/脚本集成的 **`/api/v1`** 开发者接口，以及面向单条短链编辑令牌的自助管理接口。完整字段定义、公开验证码流程、管理后台 API 及 Python / JavaScript 完整示例请见 **[API 文档与调用指南](./API.md)**。
 
-服务先校验 URL 和策略，再生成随机短码，将目标 URL 加密保存到 MySQL；访问时检查有效期、密码和一次性状态，通过后返回 HTTP 302 跳转。Redis 用于部分链接缓存和限速，创建响应中的编辑令牌用于后续管理短链。
+#### 1. 鉴权方式
 
-自动化接入先登录动态管理后台创建 API Key：单条创建授予 `links:create`，批量创建授予 `links:batch_create`。然后调用：
+在动态管理后台「API Keys」页面创建密钥后，可通过以下**任意一种**请求头鉴权（无需验证码和隐私确认，仍受权限、额度、IP 限速与域名策略约束）：
 
-```bash
-export BASE_URL='http://127.0.0.1:8080'  # 替换为实际访问地址和部署端口
-export API_KEY='sl_替换为后台创建的真实密钥'
-
-curl --fail-with-body -sS "$BASE_URL/api/v1/links" \
-  -H "X-API-Key: $API_KEY" \
-  -H 'Content-Type: application/json' \
-  --data '{"url":"https://example.com/docs","ttl":86400}'
+```http
+X-API-Key: sl_你的密钥
 ```
 
-成功返回 `data.short_code`、`data.short_url`、`data.edit_token`、`data.manage_url` 等字段。请保存管理链接，后续可用编辑令牌 [读取、修改或删除自己的短链](./API.md#manage-link)。API Key 路由无需隐私确认和验证码，仍受权限、额度、IP 限速和域名策略约束。
+或标准 Bearer Token：
 
-公开创建使用 `POST /api/links`；启用验证码时须先完成 Cap 或 Turnstile 验证，并按配置提交 `privacy_agree=true`，见 [公开配置与验证码流程](./API.md#public-config)。批量使用 `POST /api/v1/links/batch`，单批最多 50 项，HTTP 200 时仍须检查逐项结果。
+```http
+Authorization: Bearer sl_你的密钥
+```
 
-> 当前 `/api/v1` 提供单条和批量创建。单条短链的修改、删除使用创建时的编辑令牌；站点级列表、统计及其他管理能力使用管理员 Session 调用后台 API。
+#### 2. 权限列表
+
+所有 `/api/v1` 资源读写均严格隔离在**当前 API Key 自己创建的短链范围内**，无法越权查看或修改其他 Key 或公开页创建的短链：
+
+| 权限 | 说明 | 是否扣减创建配额 |
+| --- | --- | --- |
+| `links:create` | 创建单条短链、检查短码可用性、URL 策略预检 | 创建扣 1 次；预检不扣 |
+| `links:batch_create` | 批量创建短链（单批最多 50 条） | 按提交条数扣减 |
+| `links:read_own` | 分页搜索名下短链、查看单条详情、短码/URL 预检 | 不扣减 |
+| `links:update_own` | 更新名下短链（目标 URL、密码、有效期、一次性、启停状态、二维码文字） | 不扣减 |
+| `links:delete_own` | 删除单条或批量删除名下短链（单批最多 50 条） | 不扣减 |
+| `stats:read_own` | 查看名下短链点击统计（支持 `1~90` 天） | 不扣减 |
+| `*` | 拥有以上全部 `/api/v1` 权限 | 同各接口规则 |
+
+#### 3. `/api/v1` 接口一览
+
+| 方法 | 路径 | 所需权限 | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/me` | 任意有效 Key | 查询当前 Key 元数据、权限列表、域名策略及分钟/日/月实时配额余量 |
+| `POST` | `/api/v1/links` | `links:create` | 创建单条短链，返回 `short_url`、`edit_token`、`manage_url`、有效期与二维码配置 |
+| `POST` | `/api/v1/links/batch` | `links:batch_create` | 批量创建短链（1–50 条），支持 `options.continue_on_error` |
+| `GET` | `/api/v1/links` | `links:read_own` | 分页查询当前 Key 创建的短链；支持 `page`、`size`(≤100)、`q`(搜索短码/域名/二维码文字)、`status`(`active`/`disabled`/`expired`) |
+| `GET` | `/api/v1/links/:code` | `links:read_own` | 获取当前 Key 名下单条短链详情（含解密后的原始 `url`、点击量、状态、风险等级等） |
+| `PATCH` | `/api/v1/links/:code` | `links:update_own` | 局部更新名下短链（支持 `url`、`password`、`clear_password`、`ttl`/`expires_at`、`is_once`、`visibility`、`status` 0禁用/1启用、`qr_text`、`qr_template`） |
+| `DELETE` | `/api/v1/links/:code` | `links:delete_own` | 删除名下单条短链并使缓存失效、进入短码回收冷却 |
+| `POST` | `/api/v1/links/batch-delete` | `links:delete_own` | 批量删除名下短链（`{"codes":[...]}`，最多 50 条），逐项返回结果 |
+| `GET` | `/api/v1/links/:code/stats` | `stats:read_own` | 查看名下短链点击统计，支持 `?days=7`（范围 `1~90`），返回总点击、访客数、趋势、地域、来源、设备、浏览器、系统与小时分布 |
+| `GET` | `/api/v1/codes/:code/available` | `links:create` 或 `links:read_own` | 预检自定义短码是否合法且未被占用/冷却 |
+| `POST` | `/api/v1/urls/check` | `links:create` 或 `links:read_own` | 预检目标 URL 标准化结果、敏感词、域名策略与风险评分 |
+
+#### 4. 常用调用示例
+
+```bash
+export BASE_URL='https://s.example.com'   # 替换为你的实际域名或部署地址
+export API_KEY='sl_替换为后台创建的真实密钥'
+
+# 1) 查询当前 API Key 信息与实时配额余量
+curl -fsS "$BASE_URL/api/v1/me" \
+  -H "Authorization: Bearer $API_KEY"
+
+# 2) 创建短链（支持自定义短码、有效期、访问密码、一次性链接）
+curl -fsS "$BASE_URL/api/v1/links" \
+  -H "X-API-Key: $API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data '{"url":"https://example.com/docs","custom_code":"docs2026","ttl":86400}'
+
+# 3) 批量创建短链（单批最多 50 条）
+curl -fsS "$BASE_URL/api/v1/links/batch" \
+  -H "X-API-Key: $API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data '{
+    "items":[
+      {"url":"https://example.com/a","ttl":86400},
+      {"url":"https://example.com/b","custom_code":"b2026","is_once":true}
+    ],
+    "options":{"continue_on_error":true}
+  }'
+
+# 4) 分页搜索名下短链（支持 q 关键词与 status=active|disabled|expired）
+curl -fsS "$BASE_URL/api/v1/links?page=1&size=20&q=example.com&status=active" \
+  -H "Authorization: Bearer $API_KEY"
+
+# 5) 修改名下短链（更新目标 URL 或切换启停 status: 0 禁用 / 1 启用）
+curl -fsS -X PATCH "$BASE_URL/api/v1/links/docs2026" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data '{"url":"https://example.com/v2/docs","status":1,"clear_password":true}'
+
+# 6) 查询名下短链近 30 天点击统计
+curl -fsS "$BASE_URL/api/v1/links/docs2026/stats?days=30" \
+  -H "Authorization: Bearer $API_KEY"
+
+# 7) 删除单条 / 批量删除名下短链
+curl -fsS -X DELETE "$BASE_URL/api/v1/links/docs2026" \
+  -H "Authorization: Bearer $API_KEY"
+
+curl -fsS "$BASE_URL/api/v1/links/batch-delete" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data '{"codes":["docs2026","b2026"]}'
+
+# 8) 创建前预检短码可用性与 URL 风险策略
+curl -fsS "$BASE_URL/api/v1/codes/my-link/available" \
+  -H "Authorization: Bearer $API_KEY"
+
+curl -fsS "$BASE_URL/api/v1/urls/check" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data '{"url":"example.com/landing"}'
+```
+
+> 除了通过 API Key 管理名下短链外，创建响应仍会返回一次性 `edit_token` 与 `manage_url`，方便分享给终端用户在 `/manage` 或 `/api/links/:code/manage` 中自助编辑或删除该单条短链。公开免 Key 创建（`POST /api/links`）及站点级管理后台 API 详见 **[API.md](./API.md)**。
 
 ---
 
@@ -387,11 +499,11 @@ curl --fail-with-body -sS "$BASE_URL/api/v1/links" \
 | 模块 | 功能 |
 |------|------|
 | 总览 | 总链接数、总点击量、举报数、封禁数 |
-| 短链管理 | 列表查看、删除 |
-| API Keys | 创建、查看、删除 API Key |
-| 统计 | 查看短链点击统计 |
-| 安全 | IP 封禁列表、解封、敏感词重载 |
-| 举报 | 举报列表、人工处理、自动处理 |
+| 短链管理 | 搜索筛选（按短码/状态）、复制、启停切换、多周期统计（7/30/90 天）、删除 |
+| API Keys | 创建、编辑、查看与 cURL 示例、吊销、删除 API Key |
+| 统计 | 查看短链多维点击统计（趋势、地域、来源、设备、浏览器、系统） |
+| 安全 | 限流/举报阈值调整、IP 封禁解封、敏感词与正则白名单在线增删重载 |
+| 举报 | 按状态筛选（待处理/已通过/已驳回/全部）、人工处理、Bot 自动处理 |
 | 系统状态 | DB/Redis/运行时/容器/宿主资源概览 |
 | 设置 | 管理后缀、短链长度、通知渠道、背景、版本、CF、用户消息等 |
 | TOTP | 查看绑定信息并验证启用 |
@@ -408,7 +520,7 @@ curl --fail-with-body -sS "$BASE_URL/api/v1/links" \
 | `ADMIN_PASSWORD` | 是 | - | 管理员密码 |
 | `ENCRYPTION_KEY` | 是 | - | 加密密钥，至少 32 字节随机值 |
 | `ADMIN_SESSION_SECRET` | 否 | `ENCRYPTION_KEY` | Session 签名密钥 |
-| `HTTP_BIND` | 否 | `127.0.0.1` | 宿主机绑定地址 |
+| `HTTP_BIND` | 否 | `127.0.0.1` | 宿主机绑定地址；接入雷池 WAF 时填网桥/内网 IP（可通过 `bash deploy.sh check-safeline` 自动探测） |
 | `HTTP_PORT` | 否 | `8080` | 宿主机访问端口 |
 | `SERVER_PORT` | 否 | `8080` | 容器内服务端口 |
 | `DB_USER` / `DB_PASSWORD` / `DB_NAME` | 否 | 见 compose | MySQL 配置 |
@@ -525,8 +637,8 @@ shortlink/
 - **用户自助管理短链**：创建短链后会返回一次性的 `manage_url`，用户可通过该链接修改目标 URL、过期时间、密码、一次性状态、二维码文字或删除短链。
 - **TTL 策略**：后台可设置默认 TTL、最大 TTL、是否允许永不过期、前台可选 TTL 列表。
 - **风险确认页**：系统会对目标 URL 做风险扫描，可疑链接访问时先显示“即将访问外部链接”确认页，确认后才跳转；一次性链接不会在确认页阶段被消耗。
-- **API Key 权限和额度**：API Key 支持用途说明、权限列表和每分钟/每日/每月额度；批量创建按 item 数计入额度。
-- **批量创建**：`POST /api/v1/links/batch` 支持一次提交多条短链，逐项返回成功/失败。
+- **完整 `/api/v1` 开发者 API**：支持 `X-API-Key` 和 `Authorization: Bearer` 鉴权，除单条/批量创建外新增名下短链分页搜索、详情查看、局部更新（含启用/禁用）、单条/批量删除、1–90 天统计查询、短码可用性检查、URL 策略预检以及 `/api/v1/me` 实时配额查询。
+- **雷池 WAF (SafeLine) 双向连通性部署**：`deploy.sh` 支持自动检测雷池容器并实测「雷池可达 + 本机可监听」的网桥/内网 IP，同时提供 `bash deploy.sh check-safeline` 独立诊断命令。
 - **二维码策略**：后台可配置创建后是否直接显示二维码、是否允许用户自定义文字、默认文字/模板和管理员 Logo URL；用户只能做简单文字定制。
 - **增强统计**：点击记录增加 referer host、设备、浏览器、系统、小时分布、匿名访客 hash 等字段，用于后台统计扩展。
 - **审计日志**：管理员登录、设置保存、API Key 操作、域名操作、举报处理、解封等关键动作会写入审计日志，不记录密码/token/webhook/TOTP 等敏感值。

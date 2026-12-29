@@ -88,7 +88,7 @@ func isSafeShortCode(code string) bool {
 
 func isReservedShortCode(code string) bool {
 	switch strings.ToLower(strings.TrimSpace(code)) {
-	case "api", "cap", "manage", "help", "index.html", "__admin", "dashboard", "favicon.ico", "robots.txt", "assets", "static":
+	case "api", "cap", "manage", "help", "healthz", "index.html", "__admin", "dashboard", "favicon.ico", "robots.txt", "assets", "static":
 		return true
 	default:
 		return false
@@ -355,12 +355,58 @@ func (s *LinkService) GetByEditToken(ctx context.Context, code, editToken string
 	return link, s.DecryptURL(link), nil
 }
 
-func (s *LinkService) UpdateByUser(ctx context.Context, code, editToken string, opts UserUpdateOptions) error {
-	link, err := s.repo.GetByCodeAndToken(ctx, code, editToken)
-	if err != nil {
-		return fmt.Errorf("link not found or edit token invalid")
+func (s *LinkService) CheckCodeAvailable(ctx context.Context, code string) (bool, string) {
+	if err := s.validateCustomCode(ctx, code); err != nil {
+		return false, err.Error()
 	}
+	return true, ""
+}
 
+func (s *LinkService) ListByAPIKey(ctx context.Context, apiKeyID uint64, query, statusFilter string, page, size int) ([]model.Link, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 || size > 100 {
+		size = 20
+	}
+	return s.repo.ListByAPIKey(ctx, apiKeyID, query, statusFilter, (page-1)*size, size)
+}
+
+func (s *LinkService) ListFiltered(ctx context.Context, query, statusFilter string, page, size int) ([]model.Link, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 || size > 100 {
+		size = 20
+	}
+	return s.repo.ListFiltered(ctx, query, statusFilter, (page-1)*size, size)
+}
+
+func (s *LinkService) SetStatus(ctx context.Context, code string, status int) error {
+	if status != 0 && status != 1 {
+		return fmt.Errorf("status must be 0 or 1")
+	}
+	if _, err := s.repo.GetByCode(ctx, code); err != nil {
+		return fmt.Errorf("link not found")
+	}
+	if err := s.repo.UpdateByCode(ctx, code, map[string]interface{}{"status": status}); err != nil {
+		return err
+	}
+	if s.cache != nil {
+		_ = s.cache.DeleteLink(ctx, code)
+	}
+	return nil
+}
+
+func (s *LinkService) GetByAPIKey(ctx context.Context, code string, apiKeyID uint64) (*model.Link, string, error) {
+	link, err := s.repo.GetByCodeAndAPIKey(ctx, code, apiKeyID)
+	if err != nil {
+		return nil, "", fmt.Errorf("link not found or not owned by this api key")
+	}
+	return link, s.DecryptURL(link), nil
+}
+
+func (s *LinkService) applyUserUpdates(ctx context.Context, link *model.Link, opts UserUpdateOptions, status *int) error {
 	updates := map[string]interface{}{}
 	if strings.TrimSpace(opts.URL) != "" {
 		normalized, err := NormalizeDestinationURL(opts.URL, false)
@@ -417,6 +463,13 @@ func (s *LinkService) UpdateByUser(ctx context.Context, code, editToken string, 
 		}
 		updates["visibility"] = v
 	}
+	if status != nil {
+		st := *status
+		if st != 0 && st != 1 {
+			return fmt.Errorf("status must be 0 or 1")
+		}
+		updates["status"] = st
+	}
 	if opts.QRText != nil {
 		text := strings.TrimSpace(*opts.QRText)
 		if len([]rune(text)) > 120 {
@@ -434,7 +487,48 @@ func (s *LinkService) UpdateByUser(ctx context.Context, code, editToken string, 
 		return err
 	}
 	if s.cache != nil {
+		_ = s.cache.DeleteLink(ctx, link.ShortCode)
+	}
+	return nil
+}
+
+func (s *LinkService) UpdateByUser(ctx context.Context, code, editToken string, opts UserUpdateOptions) error {
+	link, err := s.repo.GetByCodeAndToken(ctx, code, editToken)
+	if err != nil {
+		return fmt.Errorf("link not found or edit token invalid")
+	}
+	return s.applyUserUpdates(ctx, link, opts, nil)
+}
+
+func (s *LinkService) UpdateByAPIKey(ctx context.Context, code string, apiKeyID uint64, opts UserUpdateOptions, status *int) (*model.Link, string, error) {
+	link, err := s.repo.GetByCodeAndAPIKey(ctx, code, apiKeyID)
+	if err != nil {
+		return nil, "", fmt.Errorf("link not found or not owned by this api key")
+	}
+	if err := s.applyUserUpdates(ctx, link, opts, status); err != nil {
+		return nil, "", err
+	}
+	updated, err := s.repo.GetByCodeAndAPIKey(ctx, code, apiKeyID)
+	if err != nil {
+		return nil, "", err
+	}
+	return updated, s.DecryptURL(updated), nil
+}
+
+func (s *LinkService) DeleteByAPIKey(ctx context.Context, code string, apiKeyID uint64) error {
+	link, err := s.repo.GetByCodeAndAPIKey(ctx, code, apiKeyID)
+	if err != nil {
+		return fmt.Errorf("link not found or not owned by this api key")
+	}
+	cooldown := s.calculateCooldown(link)
+	if err := s.repo.Delete(ctx, code); err != nil {
+		return err
+	}
+	if s.cache != nil {
 		_ = s.cache.DeleteLink(ctx, code)
+	}
+	if err := s.repo.AddRecycled(ctx, code, link.ClickCount, cooldown); err != nil && s.log != nil {
+		s.log.Warn("recycle code failed", zap.String("code", code), zap.Error(err))
 	}
 	return nil
 }

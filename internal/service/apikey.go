@@ -10,6 +10,7 @@ import (
 	"shortlink/internal/crypto"
 	"shortlink/internal/model"
 	"shortlink/internal/repository"
+	"strconv"
 	"time"
 
 	"go.uber.org/zap"
@@ -145,6 +146,58 @@ func (s *APIKeyService) CheckQuota(ctx context.Context, key *model.APIKey, cost 
 		}
 	}
 	return nil
+}
+
+func (s *APIKeyService) GetPermissions(key *model.APIKey) []string {
+	if key == nil {
+		return []string{}
+	}
+	var perms []string
+	_ = json.Unmarshal([]byte(key.PermissionsJSON), &perms)
+	if len(perms) == 0 {
+		return []string{"links:create"}
+	}
+	return perms
+}
+
+func (s *APIKeyService) GetQuotaUsage(ctx context.Context, key *model.APIKey) map[string]interface{} {
+	if key == nil {
+		return map[string]interface{}{}
+	}
+	now := time.Now()
+	readUsed := func(redisKey string) int64 {
+		if s.cache == nil {
+			return 0
+		}
+		val, err := s.cache.Get(ctx, redisKey)
+		if err != nil {
+			return 0
+		}
+		n, _ := strconv.ParseInt(val, 10, 64)
+		return n
+	}
+	buildBucket := func(limit int, redisKey string) map[string]interface{} {
+		used := readUsed(redisKey)
+		bucket := map[string]interface{}{
+			"limit": limit,
+			"used":  used,
+		}
+		if limit > 0 {
+			rem := int64(limit) - used
+			if rem < 0 {
+				rem = 0
+			}
+			bucket["remaining"] = rem
+		} else {
+			bucket["remaining"] = -1
+		}
+		return bucket
+	}
+	return map[string]interface{}{
+		"minute": buildBucket(key.QuotaPerMinute, fmt.Sprintf("apikey:%d:quota:minute:%s", key.ID, now.Format("200601021504"))),
+		"day":    buildBucket(key.QuotaPerDay, fmt.Sprintf("apikey:%d:quota:day:%s", key.ID, now.Format("20060102"))),
+		"month":  buildBucket(key.QuotaPerMonth, fmt.Sprintf("apikey:%d:quota:month:%s", key.ID, now.Format("200601"))),
+	}
 }
 
 func (s *APIKeyService) HasPermission(key *model.APIKey, perm string) bool {

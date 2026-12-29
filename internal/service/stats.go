@@ -41,22 +41,53 @@ func (s *StatsService) RecordClick(ctx context.Context, linkID uint64, ip string
 }
 
 func (s *StatsService) GetLinkStats(ctx context.Context, code string) (*model.LinkStats, error) {
+	return s.GetLinkStatsWithDays(ctx, code, 7)
+}
+
+func (s *StatsService) GetLinkStatsWithDays(ctx context.Context, code string, days int) (*model.LinkStats, error) {
+	if days < 1 {
+		days = 7
+	}
+	if days > 90 {
+		days = 90
+	}
 	link, err := s.linkRepo.GetByCode(ctx, code)
 	if err != nil {
 		return nil, fmt.Errorf("link not found")
 	}
 
-	timeline, geo, err := s.clickRepo.GetStats(ctx, link.ID, 7)
+	timeline, geo, err := s.clickRepo.GetStats(ctx, link.ID, days)
 	if err != nil {
 		return nil, err
 	}
 
-	unique, _ := s.clickRepo.CountUniqueVisitors(ctx, link.ID, 7)
-	refs, _ := s.clickRepo.GroupByField(ctx, link.ID, 7, "referer_host")
-	devices, _ := s.clickRepo.GroupByField(ctx, link.ID, 7, "device")
-	browsers, _ := s.clickRepo.GroupByField(ctx, link.ID, 7, "browser")
-	oses, _ := s.clickRepo.GroupByField(ctx, link.ID, 7, "os")
-	hours, _ := s.clickRepo.GroupByHour(ctx, link.ID, 7)
+	unique, _ := s.clickRepo.CountUniqueVisitors(ctx, link.ID, days)
+	refs, _ := s.clickRepo.GroupByField(ctx, link.ID, days, "referer_host")
+	devices, _ := s.clickRepo.GroupByField(ctx, link.ID, days, "device")
+	browsers, _ := s.clickRepo.GroupByField(ctx, link.ID, days, "browser")
+	oses, _ := s.clickRepo.GroupByField(ctx, link.ID, days, "os")
+	hours, _ := s.clickRepo.GroupByHour(ctx, link.ID, days)
+	if timeline == nil {
+		timeline = []model.DailyStat{}
+	}
+	if geo == nil {
+		geo = []model.GeoStat{}
+	}
+	if refs == nil {
+		refs = []model.GroupedStat{}
+	}
+	if devices == nil {
+		devices = []model.GroupedStat{}
+	}
+	if browsers == nil {
+		browsers = []model.GroupedStat{}
+	}
+	if oses == nil {
+		oses = []model.GroupedStat{}
+	}
+	if hours == nil {
+		hours = []model.HourlyStat{}
+	}
 	return &model.LinkStats{
 		ShortCode:       link.ShortCode,
 		TotalClicks:     link.ClickCount,

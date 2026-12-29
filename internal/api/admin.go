@@ -149,12 +149,14 @@ func (h *AdminHandler) Dashboard(c *gin.Context) {
 	})
 }
 
-// ── Links (admin only sees code/click count, NOT URL) ──
+// ── Links (admin only sees code/click count/metadata, NOT URL) ──
 
 func (h *AdminHandler) ListLinks(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, _ := strconv.Atoi(c.DefaultQuery("size", "20"))
-	links, total, err := h.linkSvc.List(c.Request.Context(), page, size)
+	query := c.Query("q")
+	statusFilter := c.Query("status")
+	links, total, err := h.linkSvc.ListFiltered(c.Request.Context(), query, statusFilter, page, size)
 	if err != nil {
 		Error(c, http.StatusInternalServerError, err.Error())
 		return
@@ -166,11 +168,31 @@ func (h *AdminHandler) ListLinks(c *gin.Context) {
 			"short_code":   l.ShortCode,
 			"expires_at":   l.ExpiresAt,
 			"has_password": l.PasswordHash != "",
+			"is_once":      l.IsOnce,
+			"status":       l.Status,
+			"risk_level":   l.RiskLevel,
 			"click_count":  l.ClickCount,
 			"created_at":   l.CreatedAt,
 		})
 	}
 	JSON(c, http.StatusOK, gin.H{"list": result, "total": total})
+}
+
+func (h *AdminHandler) SetLinkStatus(c *gin.Context) {
+	code := c.Param("code")
+	var req struct {
+		Status *int `json:"status"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.Status == nil {
+		Error(c, http.StatusBadRequest, "status (0 or 1) is required")
+		return
+	}
+	if err := h.linkSvc.SetStatus(c.Request.Context(), code, *req.Status); err != nil {
+		Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	h.audit("admin", "", "link_status", "link", code, c, strconv.Itoa(*req.Status))
+	JSON(c, http.StatusOK, gin.H{"message": "updated", "short_code": code, "status": *req.Status})
 }
 
 func (h *AdminHandler) DeleteLink(c *gin.Context) {
@@ -339,7 +361,8 @@ func parseOptionalTime(c *gin.Context, raw string) (*time.Time, bool) {
 
 func (h *AdminHandler) GetStats(c *gin.Context) {
 	code := c.Param("code")
-	stats, err := h.statsSvc.GetLinkStats(c.Request.Context(), code)
+	days, _ := strconv.Atoi(c.DefaultQuery("days", "7"))
+	stats, err := h.statsSvc.GetLinkStatsWithDays(c.Request.Context(), code, days)
 	if err != nil {
 		Error(c, http.StatusNotFound, err.Error())
 		return
@@ -819,6 +842,91 @@ func (h *AdminHandler) ReloadWordFilter(c *gin.Context) {
 	}
 	h.audit("admin", "", "wordfilter_reload", "wordfilter", "", c, "")
 	JSON(c, http.StatusOK, gin.H{"message": "reloaded"})
+}
+
+func (h *AdminHandler) ListWordRules(c *gin.Context) {
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	size, _ := strconv.Atoi(c.DefaultQuery("size", "30"))
+	query := c.Query("q")
+	rules, total, err := h.wordFilterSvc.ListRulesPage(c.Request.Context(), query, page, size)
+	if err != nil {
+		Error(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	JSON(c, http.StatusOK, gin.H{"list": rules, "total": total, "page": page, "size": size})
+}
+
+func (h *AdminHandler) CreateWordRule(c *gin.Context) {
+	var req struct {
+		Word  string `json:"word" binding:"required"`
+		Level int    `json:"level"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Error(c, http.StatusBadRequest, "word is required")
+		return
+	}
+	rule, err := h.wordFilterSvc.AddRule(c.Request.Context(), req.Word, req.Level)
+	if err != nil {
+		Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	h.audit("admin", "", "wordfilter_add", "word_rule", strconv.FormatUint(rule.ID, 10), c, rule.Word)
+	JSON(c, http.StatusOK, rule)
+}
+
+func (h *AdminHandler) DeleteWordRule(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		Error(c, http.StatusBadRequest, "invalid rule id")
+		return
+	}
+	if err := h.wordFilterSvc.DeleteRule(c.Request.Context(), id); err != nil {
+		Error(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	h.audit("admin", "", "wordfilter_delete", "word_rule", strconv.FormatUint(id, 10), c, "")
+	JSON(c, http.StatusOK, gin.H{"message": "deleted"})
+}
+
+func (h *AdminHandler) ListWordWhiteList(c *gin.Context) {
+	list, err := h.wordFilterSvc.ListWhiteList(c.Request.Context())
+	if err != nil {
+		Error(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	JSON(c, http.StatusOK, list)
+}
+
+func (h *AdminHandler) CreateWordWhiteList(c *gin.Context) {
+	var req struct {
+		Pattern string `json:"pattern" binding:"required"`
+		IsRegex bool   `json:"is_regex"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Error(c, http.StatusBadRequest, "pattern is required")
+		return
+	}
+	item, err := h.wordFilterSvc.AddWhiteList(c.Request.Context(), req.Pattern, req.IsRegex)
+	if err != nil {
+		Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	h.audit("admin", "", "wordfilter_whitelist_add", "whitelist", strconv.FormatUint(item.ID, 10), c, item.Pattern)
+	JSON(c, http.StatusOK, item)
+}
+
+func (h *AdminHandler) DeleteWordWhiteList(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		Error(c, http.StatusBadRequest, "invalid whitelist id")
+		return
+	}
+	if err := h.wordFilterSvc.DeleteWhiteList(c.Request.Context(), id); err != nil {
+		Error(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	h.audit("admin", "", "wordfilter_whitelist_delete", "whitelist", strconv.FormatUint(id, 10), c, "")
+	JSON(c, http.StatusOK, gin.H{"message": "deleted"})
 }
 
 // ── Status ──

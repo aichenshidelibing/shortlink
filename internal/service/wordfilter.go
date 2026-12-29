@@ -3,7 +3,9 @@ package service
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"os"
+	"regexp"
 	"shortlink/internal/filter"
 	"shortlink/internal/model"
 	"shortlink/internal/repository"
@@ -141,4 +143,68 @@ func (s *WordFilterService) SeedFromFile(ctx context.Context, filePath string, d
 func (s *WordFilterService) Check(text string) (found bool, level int, match string) {
 	normalized := filter.NormalizeText(text)
 	return s.dfa.Check(normalized)
+}
+
+func (s *WordFilterService) ListRulesPage(ctx context.Context, query string, page, size int) ([]model.WordRule, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 || size > 100 {
+		size = 30
+	}
+	return s.repo.ListRulesPage(ctx, query, (page-1)*size, size)
+}
+
+func (s *WordFilterService) AddRule(ctx context.Context, word string, level int) (*model.WordRule, error) {
+	word = strings.TrimSpace(word)
+	if len([]rune(word)) < 2 {
+		return nil, fmt.Errorf("word must be at least 2 characters")
+	}
+	if level < 1 || level > 3 {
+		level = 1
+	}
+	rule := &model.WordRule{Word: word, Level: level, Enabled: true}
+	if err := s.repo.CreateRule(ctx, rule); err != nil {
+		return nil, err
+	}
+	_ = s.Reload(ctx)
+	return rule, nil
+}
+
+func (s *WordFilterService) DeleteRule(ctx context.Context, id uint64) error {
+	if err := s.repo.DeleteRule(ctx, id); err != nil {
+		return err
+	}
+	_ = s.Reload(ctx)
+	return nil
+}
+
+func (s *WordFilterService) ListWhiteList(ctx context.Context) ([]model.WhiteList, error) {
+	return s.repo.ListWhiteList(ctx)
+}
+
+func (s *WordFilterService) AddWhiteList(ctx context.Context, pattern string, isRegex bool) (*model.WhiteList, error) {
+	pattern = strings.TrimSpace(pattern)
+	if pattern == "" {
+		return nil, fmt.Errorf("pattern is required")
+	}
+	if isRegex {
+		if _, err := regexp.Compile(pattern); err != nil {
+			return nil, fmt.Errorf("invalid regex pattern: %w", err)
+		}
+	}
+	item := &model.WhiteList{Pattern: pattern, IsRegex: isRegex, Type: "word"}
+	if err := s.repo.CreateWhiteList(ctx, item); err != nil {
+		return nil, err
+	}
+	_ = s.Reload(ctx)
+	return item, nil
+}
+
+func (s *WordFilterService) DeleteWhiteList(ctx context.Context, id uint64) error {
+	if err := s.repo.DeleteWhiteList(ctx, id); err != nil {
+		return err
+	}
+	_ = s.Reload(ctx)
+	return nil
 }

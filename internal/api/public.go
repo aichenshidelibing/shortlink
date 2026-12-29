@@ -11,6 +11,7 @@ import (
 	"shortlink/internal/service"
 	"shortlink/internal/version"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -77,6 +78,7 @@ type PublicHandler struct {
 	modSvc        *service.ModerationService
 	safeScanner   *service.SafeScanner
 	statusSvc     *service.StatusService
+	statsSvc      *service.StatsService
 	cfg           *config.Config
 }
 
@@ -86,6 +88,10 @@ func NewPublicHandler(linkSvc *service.LinkService, apiKeySvc *service.APIKeySer
 		linkSvc: linkSvc, apiKeySvc: apiKeySvc, noticeSvc: noticeSvc, wordFilterSvc: wordFilterSvc, banSvc: banSvc,
 		adminSvc: adminSvc, reportSvc: reportSvc, modSvc: modSvc, safeScanner: safeScanner, statusSvc: statusSvc, cfg: cfg,
 	}
+}
+
+func (h *PublicHandler) SetStatsService(statsSvc *service.StatsService) {
+	h.statsSvc = statsSvc
 }
 
 func (h *PublicHandler) loadDynamicSettings() *dynamicSettings {
@@ -152,6 +158,9 @@ func (h *PublicHandler) writePolicyError(c *gin.Context, err *policyError) {
 }
 
 func (h *PublicHandler) checkWordFilterTexts(c *gin.Context, texts ...string) *policyError {
+	if h.wordFilterSvc == nil {
+		return nil
+	}
 	for _, text := range texts {
 		if text == "" {
 			continue
@@ -164,10 +173,14 @@ func (h *PublicHandler) checkWordFilterTexts(c *gin.Context, texts ...string) *p
 		case 1:
 			return &policyError{status: http.StatusBadRequest, message: "content contains prohibited words"}
 		case 2:
-			_ = h.banSvc.BanIP(c.Request.Context(), c.ClientIP(), "word_medium", 1*time.Hour)
+			if h.banSvc != nil {
+				_ = h.banSvc.BanIP(c.Request.Context(), c.ClientIP(), "word_medium", 1*time.Hour)
+			}
 			return &policyError{status: http.StatusForbidden, message: "content violates policy, IP temporarily banned"}
 		case 3:
-			_ = h.banSvc.BanIP(c.Request.Context(), c.ClientIP(), "word_heavy", 24*time.Hour)
+			if h.banSvc != nil {
+				_ = h.banSvc.BanIP(c.Request.Context(), c.ClientIP(), "word_heavy", 24*time.Hour)
+			}
 			return &policyError{status: http.StatusForbidden, message: "severe violation, IP banned"}
 		default:
 			return &policyError{status: http.StatusBadRequest, message: "content contains prohibited words: " + match}
@@ -359,8 +372,10 @@ func (h *PublicHandler) evaluateDestinationPolicy(c *gin.Context, rawURL string,
 			}
 		}
 	}
-	if flagged, reason := h.modSvc.CheckURL(c.Request.Context(), normalized.URL); flagged {
-		return nil, service.DomainDecision{}, &policyError{status: http.StatusBadRequest, message: "URL flagged by content moderation: " + reason}
+	if h.modSvc != nil {
+		if flagged, reason := h.modSvc.CheckURL(c.Request.Context(), normalized.URL); flagged {
+			return nil, service.DomainDecision{}, &policyError{status: http.StatusBadRequest, message: "URL flagged by content moderation: " + reason}
+		}
 	}
 
 	var scan *service.ScanResult
@@ -550,6 +565,10 @@ func (h *PublicHandler) CreateLink(c *gin.Context) {
 		"short_url":       shortURL,
 		"edit_token":      result.EditToken,
 		"manage_url":      manageURL,
+		"expires_at":      result.Link.ExpiresAt,
+		"has_password":    result.Link.PasswordHash != "",
+		"is_once":         result.Link.IsOnce,
+		"created_at":      result.Link.CreatedAt,
 		"qr_show_direct":  policy.QRShowDirect,
 		"qr_text":         policy.QRText,
 		"qr_template":     policy.QRTemplate,
@@ -818,13 +837,361 @@ func (h *PublicHandler) BatchCreateLinks(c *gin.Context) {
 		created++
 		shortURL := buildShortURL(baseURL, res.Link.ShortCode)
 		manageURL := buildManageURL(baseURL, res.Link.ShortCode, res.EditToken)
-		results = append(results, gin.H{"index": i, "ok": true, "short_code": res.Link.ShortCode, "short_url": shortURL, "edit_token": res.EditToken, "manage_url": manageURL, "qr_show_direct": policy.QRShowDirect, "qr_text": policy.QRText, "qr_template": policy.QRTemplate, "qr_logo_enabled": policy.QRLogoEnabled, "qr_logo_url": policy.QRLogoURL})
+		results = append(results, gin.H{
+			"index":           i,
+			"ok":              true,
+			"short_code":      res.Link.ShortCode,
+			"short_url":       shortURL,
+			"edit_token":      res.EditToken,
+			"manage_url":      manageURL,
+			"expires_at":      res.Link.ExpiresAt,
+			"has_password":    res.Link.PasswordHash != "",
+			"is_once":         res.Link.IsOnce,
+			"qr_show_direct":  policy.QRShowDirect,
+			"qr_text":         policy.QRText,
+			"qr_template":     policy.QRTemplate,
+			"qr_logo_enabled": policy.QRLogoEnabled,
+			"qr_logo_url":     policy.QRLogoURL,
+		})
 	}
 	if h.noticeSvc != nil && created > 0 {
 		source := "API"
 		h.noticeSvc.SendBatchCreated(c.Request.Context(), len(req.Items), created, failed, source)
 	}
 	JSON(c, http.StatusOK, gin.H{"total": len(req.Items), "created": created, "failed": failed, "results": results})
+}
+
+// ── API v1 Developer Endpoints (Scoped to authenticated API Key) ──
+
+func currentAPIKey(c *gin.Context) (*model.APIKey, uint64, bool) {
+	keyAny, ok := c.Get("api_key")
+	if !ok {
+		return nil, 0, false
+	}
+	key, ok := keyAny.(*model.APIKey)
+	if !ok || key == nil {
+		return nil, 0, false
+	}
+	return key, key.ID, true
+}
+
+func (h *PublicHandler) formatAPIv1Link(baseURL string, link *model.Link, originalURL string) gin.H {
+	return gin.H{
+		"short_code":       link.ShortCode,
+		"short_url":        buildShortURL(baseURL, link.ShortCode),
+		"url":              originalURL,
+		"normalized_host":  link.NormalizedHost,
+		"click_count":      link.ClickCount,
+		"has_password":     link.PasswordHash != "",
+		"is_once":          link.IsOnce,
+		"used_at":          link.UsedAt,
+		"status":           link.Status,
+		"visibility":       link.Visibility,
+		"expires_at":       link.ExpiresAt,
+		"risk_score":       link.RiskScore,
+		"risk_level":       link.RiskLevel,
+		"requires_confirm": link.RequiresConfirm,
+		"qr_text":          link.QRText,
+		"qr_template":      link.QRTemplate,
+		"created_at":       link.CreatedAt,
+		"updated_at":       link.UpdatedAt,
+	}
+}
+
+func (h *PublicHandler) GetAPIKeyMe(c *gin.Context) {
+	key, _, ok := currentAPIKey(c)
+	if !ok {
+		Error(c, http.StatusUnauthorized, "api key required")
+		return
+	}
+	JSON(c, http.StatusOK, gin.H{
+		"id":              key.ID,
+		"name":            key.Name,
+		"purpose":         key.Purpose,
+		"key_prefix":      key.KeyPrefix,
+		"key_fingerprint": key.KeyFingerprint,
+		"permissions":     h.apiKeySvc.GetPermissions(key),
+		"allowed_domains": key.AllowedDomains,
+		"denied_domains":  key.DeniedDomains,
+		"expires_at":      key.ExpiresAt,
+		"last_used_at":    key.LastUsedAt,
+		"created_at":      key.CreatedAt,
+		"quotas":          h.apiKeySvc.GetQuotaUsage(c.Request.Context(), key),
+	})
+}
+
+func (h *PublicHandler) ListOwnLinks(c *gin.Context) {
+	_, keyID, ok := currentAPIKey(c)
+	if !ok {
+		Error(c, http.StatusUnauthorized, "api key required")
+		return
+	}
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	size, _ := strconv.Atoi(c.DefaultQuery("size", "20"))
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 || size > 100 {
+		size = 20
+	}
+	query := c.Query("q")
+	statusFilter := c.Query("status")
+
+	links, total, err := h.linkSvc.ListByAPIKey(c.Request.Context(), keyID, query, statusFilter, page, size)
+	if err != nil {
+		Error(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	baseURL := publicRequestBaseURL(c, h.cfg.Server.TrustedProxy)
+	list := make([]gin.H, 0, len(links))
+	for i := range links {
+		l := &links[i]
+		list = append(list, h.formatAPIv1Link(baseURL, l, h.linkSvc.DecryptURL(l)))
+	}
+	JSON(c, http.StatusOK, gin.H{
+		"list":  list,
+		"total": total,
+		"page":  page,
+		"size":  size,
+	})
+}
+
+func (h *PublicHandler) GetOwnLink(c *gin.Context) {
+	_, keyID, ok := currentAPIKey(c)
+	if !ok {
+		Error(c, http.StatusUnauthorized, "api key required")
+		return
+	}
+	code := c.Param("code")
+	link, targetURL, err := h.linkSvc.GetByAPIKey(c.Request.Context(), code, keyID)
+	if err != nil {
+		Error(c, http.StatusNotFound, err.Error())
+		return
+	}
+	baseURL := publicRequestBaseURL(c, h.cfg.Server.TrustedProxy)
+	JSON(c, http.StatusOK, h.formatAPIv1Link(baseURL, link, targetURL))
+}
+
+func (h *PublicHandler) UpdateOwnLink(c *gin.Context) {
+	_, keyID, ok := currentAPIKey(c)
+	if !ok {
+		Error(c, http.StatusUnauthorized, "api key required")
+		return
+	}
+	code := c.Param("code")
+	if _, _, err := h.linkSvc.GetByAPIKey(c.Request.Context(), code, keyID); err != nil {
+		Error(c, http.StatusNotFound, err.Error())
+		return
+	}
+
+	var req struct {
+		URL           string `json:"url"`
+		Password      string `json:"password"`
+		ClearPassword bool   `json:"clear_password"`
+		ExpiresAt     string `json:"expires_at"`
+		TTL           int    `json:"ttl"`
+		IsOnce        *bool  `json:"is_once"`
+		Visibility    *int   `json:"visibility"`
+		Status        *int   `json:"status"`
+		QRText        string `json:"qr_text"`
+		QRTemplate    string `json:"qr_template"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Error(c, http.StatusBadRequest, "invalid request")
+		return
+	}
+
+	ds := h.loadDynamicSettings()
+	qrText, qrTemplate := "", ""
+	if strings.TrimSpace(req.QRText) != "" || strings.TrimSpace(req.QRTemplate) != "" {
+		var qrErr *policyError
+		qrText, qrTemplate, qrErr = h.resolveQRPolicy(ds, req.QRText, req.QRTemplate, false)
+		if qrErr != nil {
+			h.writePolicyError(c, qrErr)
+			return
+		}
+	}
+	if policyErr := h.checkWordFilterTexts(c, req.URL, req.Password, qrText); policyErr != nil {
+		h.writePolicyError(c, policyErr)
+		return
+	}
+	expAt, setExp, policyErr := h.parseExpiryWithPolicy(ds, req.ExpiresAt, req.TTL, false)
+	if policyErr != nil {
+		h.writePolicyError(c, policyErr)
+		return
+	}
+
+	urlToUpdate := req.URL
+	decision := service.DomainDecision{Level: "safe"}
+	if strings.TrimSpace(req.URL) != "" {
+		normalized, evaluated, policyErr := h.evaluateDestinationPolicy(c, req.URL, ds, true)
+		if policyErr != nil {
+			h.writePolicyError(c, policyErr)
+			return
+		}
+		urlToUpdate = normalized.URL
+		decision = evaluated
+	}
+
+	var pw *string
+	if req.Password != "" || req.ClearPassword {
+		pw = &req.Password
+	}
+	var qr, qrTpl *string
+	if strings.TrimSpace(req.QRText) != "" || strings.TrimSpace(req.QRTemplate) != "" {
+		qr = &qrText
+		qrTpl = &qrTemplate
+	}
+	updated, decryptedURL, err := h.linkSvc.UpdateByAPIKey(c.Request.Context(), code, keyID, service.UserUpdateOptions{
+		URL: urlToUpdate, Password: pw, ClearPassword: req.ClearPassword,
+		ExpiresAt: expAt, SetExpiresAt: setExp, IsOnce: req.IsOnce, Visibility: req.Visibility,
+		QRText: qr, QRTemplate: qrTpl,
+	}, req.Status)
+	if err != nil {
+		Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(req.URL) != "" {
+		h.markRiskIfNeeded(c.Request.Context(), code, decision)
+		if refreshed, target, rerr := h.linkSvc.GetByAPIKey(c.Request.Context(), code, keyID); rerr == nil {
+			updated = refreshed
+			decryptedURL = target
+		}
+	}
+	baseURL := publicRequestBaseURL(c, h.cfg.Server.TrustedProxy)
+	JSON(c, http.StatusOK, h.formatAPIv1Link(baseURL, updated, decryptedURL))
+}
+
+func (h *PublicHandler) DeleteOwnLink(c *gin.Context) {
+	_, keyID, ok := currentAPIKey(c)
+	if !ok {
+		Error(c, http.StatusUnauthorized, "api key required")
+		return
+	}
+	code := c.Param("code")
+	if err := h.linkSvc.DeleteByAPIKey(c.Request.Context(), code, keyID); err != nil {
+		Error(c, http.StatusNotFound, err.Error())
+		return
+	}
+	JSON(c, http.StatusOK, gin.H{"message": "deleted", "short_code": code})
+}
+
+func (h *PublicHandler) BatchDeleteOwnLinks(c *gin.Context) {
+	_, keyID, ok := currentAPIKey(c)
+	if !ok {
+		Error(c, http.StatusUnauthorized, "api key required")
+		return
+	}
+	var req struct {
+		Codes []string `json:"codes"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || len(req.Codes) == 0 {
+		Error(c, http.StatusBadRequest, "codes array is required")
+		return
+	}
+	if len(req.Codes) > 50 {
+		Error(c, http.StatusBadRequest, "too many codes, max 50")
+		return
+	}
+	results := make([]gin.H, 0, len(req.Codes))
+	deleted, failed := 0, 0
+	for _, rawCode := range req.Codes {
+		code := strings.TrimSpace(rawCode)
+		if code == "" {
+			failed++
+			results = append(results, gin.H{"short_code": rawCode, "ok": false, "error": "empty short_code"})
+			continue
+		}
+		if err := h.linkSvc.DeleteByAPIKey(c.Request.Context(), code, keyID); err != nil {
+			failed++
+			results = append(results, gin.H{"short_code": code, "ok": false, "error": err.Error()})
+			continue
+		}
+		deleted++
+		results = append(results, gin.H{"short_code": code, "ok": true})
+	}
+	JSON(c, http.StatusOK, gin.H{
+		"total":   len(req.Codes),
+		"deleted": deleted,
+		"failed":  failed,
+		"results": results,
+	})
+}
+
+func (h *PublicHandler) GetOwnLinkStats(c *gin.Context) {
+	_, keyID, ok := currentAPIKey(c)
+	if !ok {
+		Error(c, http.StatusUnauthorized, "api key required")
+		return
+	}
+	if h.statsSvc == nil {
+		Error(c, http.StatusServiceUnavailable, "stats service unavailable")
+		return
+	}
+	code := c.Param("code")
+	if _, _, err := h.linkSvc.GetByAPIKey(c.Request.Context(), code, keyID); err != nil {
+		Error(c, http.StatusNotFound, err.Error())
+		return
+	}
+	days, _ := strconv.Atoi(c.DefaultQuery("days", "7"))
+	stats, err := h.statsSvc.GetLinkStatsWithDays(c.Request.Context(), code, days)
+	if err != nil {
+		Error(c, http.StatusNotFound, err.Error())
+		return
+	}
+	JSON(c, http.StatusOK, stats)
+}
+
+func (h *PublicHandler) CheckCodeAvailable(c *gin.Context) {
+	code := strings.TrimSpace(c.Param("code"))
+	if !h.cfg.Features.AllowCustomCode {
+		JSON(c, http.StatusOK, gin.H{"code": code, "available": false, "reason": "custom code is disabled"})
+		return
+	}
+	available, reason := h.linkSvc.CheckCodeAvailable(c.Request.Context(), code)
+	JSON(c, http.StatusOK, gin.H{"code": code, "available": available, "reason": reason})
+}
+
+func (h *PublicHandler) CheckURLPolicy(c *gin.Context) {
+	var req struct {
+		URL string `json:"url" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Error(c, http.StatusBadRequest, "url is required")
+		return
+	}
+	if h.wordFilterSvc != nil {
+		if found, level, _ := h.wordFilterSvc.Check(req.URL); found {
+			JSON(c, http.StatusOK, gin.H{
+				"allowed": false,
+				"reason":  "content contains prohibited words",
+				"level":   level,
+			})
+			return
+		}
+	}
+	ds := h.loadDynamicSettings()
+	normalized, decision, policyErr := h.evaluateDestinationPolicy(c, req.URL, ds, true)
+	if policyErr != nil {
+		JSON(c, http.StatusOK, gin.H{
+			"allowed": false,
+			"reason":  policyErr.message,
+		})
+		return
+	}
+	reasons := decision.Reasons
+	if reasons == nil {
+		reasons = []string{}
+	}
+	JSON(c, http.StatusOK, gin.H{
+		"allowed":          true,
+		"normalized_url":   normalized.URL,
+		"host":             normalized.Host,
+		"risk_score":       decision.Score,
+		"risk_level":       decision.Level,
+		"requires_confirm": decision.Warn,
+		"reasons":          reasons,
+	})
 }
 
 // ── User-managed links ──
@@ -845,8 +1212,13 @@ h1{font-size:22px;font-weight:800;letter-spacing:-.02em;margin-bottom:6px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .fld{margin-bottom:14px}
 .fld label{display:block;font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px}
-.fld input{width:100%;padding:11px 13px;border:1px solid var(--line);border-radius:11px;background:var(--surface2);color:var(--ink);font-size:14px;outline:none;transition:border-color .15s,box-shadow .15s}
-.fld input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);background:var(--surface)}
+.fld input,.fld select{width:100%;padding:11px 13px;border:1px solid var(--line);border-radius:11px;background:var(--surface2);color:var(--ink);font-size:14px;outline:none;transition:border-color .15s,box-shadow .15s}
+.fld input:focus,.fld select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);background:var(--surface)}
+.short-bar{display:none;align-items:center;justify-content:space-between;gap:10px;padding:11px 14px;border-radius:12px;background:var(--accent-soft);border:1px solid transparent;margin-bottom:14px}
+.short-bar.on{display:flex}
+.short-bar a{color:var(--accent);font-weight:750;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.short-bar button{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:8px;padding:5px 11px;font-size:12px;font-weight:700;cursor:pointer;flex-shrink:0}
+.short-bar button:hover{border-color:var(--accent);color:var(--accent)}
 .checks{display:flex;gap:18px;flex-wrap:wrap;margin:10px 0 18px}
 .chk{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);cursor:pointer;user-select:none}
 .chk input{width:16px;height:16px;accent-color:var(--accent)}
@@ -869,12 +1241,14 @@ h1{font-size:22px;font-weight:800;letter-spacing:-.02em;margin-bottom:6px}
   <div class="fld"><label for="code">短码</label><input id="code" autocomplete="off"></div>
   <div class="fld"><label for="token">编辑令牌</label><input id="token" autocomplete="off"></div>
 </div>
+<div class="short-bar" id="shortBar"><a id="shortLink" href="#" target="_blank" rel="noopener"></a><button type="button" id="copyBtn">复制短链</button></div>
 <div class="meta" id="meta"></div>
 <div class="fld"><label for="url">目标链接</label><input id="url" type="url" placeholder="https://example.com"></div>
 <div class="grid">
   <div class="fld"><label for="password">新访问密码（留空不修改）</label><input id="password" type="password" autocomplete="new-password"></div>
-  <div class="fld"><label for="qr_text">二维码文字</label><input id="qr_text" maxlength="120" placeholder="可选"></div>
+  <div class="fld"><label for="ttl">有效期更新</label><select id="ttl"><option value="">保持不变</option><option value="never">永不过期</option><option value="3600">1 小时</option><option value="86400">1 天</option><option value="604800">7 天</option><option value="2592000">30 天</option></select></div>
 </div>
+<div class="fld"><label for="qr_text">二维码文字</label><input id="qr_text" maxlength="120" placeholder="可选（需站点允许自定义）"></div>
 <div class="checks">
   <label class="chk"><input type="checkbox" id="clear_pw"> 清除访问密码</label>
   <label class="chk"><input type="checkbox" id="is_once"> 一次性链接</label>
@@ -906,7 +1280,9 @@ async function loadInfo(){
     $('is_once').checked=!!info.is_once;
     $('clear_pw').checked=false;
     const exp=info.expires_at?new Date(info.expires_at).toLocaleString():'永不过期';
-    $('meta').textContent='当前状态：'+(info.has_password?'已设密码':'无密码')+' · '+(info.is_once?'一次性':'可重复访问')+' · 有效期：'+exp;
+    const shortUrl=location.origin+'/'+encodeURIComponent(info.short_code||code);
+    $('shortLink').href=shortUrl; $('shortLink').textContent=shortUrl; $('shortBar').classList.add('on');
+    $('meta').textContent='点击量：'+(info.click_count||0)+' · 状态：'+(info.status===0?'已禁用':'正常')+' · '+(info.has_password?'已设密码':'无密码')+' · '+(info.is_once?'一次性':'可重复访问')+' · 有效期：'+exp;
     $('meta').classList.add('on');
     setMsg('已加载短链信息', true);
   }catch(_){setMsg('网络错误，请重试')}
@@ -916,13 +1292,16 @@ async function save(){
   if(!code||!token){setMsg('请填写短码和编辑令牌');return}
   setMsg('');
   const body={edit_token:token,url:$('url').value.trim(),password:$('password').value,clear_password:$('clear_pw').checked,is_once:$('is_once').checked};
+  const ttlVal=$('ttl').value;
+  if(ttlVal==='never') body.expires_at='never';
+  else if(ttlVal) body.ttl=Number(ttlVal);
   const qrVal=$('qr_text').value.trim();
   if(qrVal!=='')body.qr_text=qrVal;
   try{
     const r=await fetch('/api/links/'+encodeURIComponent(code)+'/manage',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const d=await parseJSON(r);
     if(!r.ok){setMsg(d.error||'保存失败');return}
-    $('password').value='';$('clear_pw').checked=false;
+    $('password').value='';$('clear_pw').checked=false;$('ttl').value='';
     setMsg('修改已保存', true);
     loadInfo();
   }catch(_){setMsg('网络错误，请重试')}
@@ -935,10 +1314,13 @@ async function delLink(){
     const r=await fetch('/api/links/'+encodeURIComponent(code)+'/manage',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({edit_token:token})});
     const d=await parseJSON(r);
     if(!r.ok){setMsg(d.error||'删除失败');return}
-    $('meta').classList.remove('on');
+    $('meta').classList.remove('on');$('shortBar').classList.remove('on');
     setMsg('短链已删除', true);
   }catch(_){setMsg('网络错误，请重试')}
 }
+$('copyBtn').addEventListener('click', async ()=>{
+  try{await navigator.clipboard.writeText($('shortLink').textContent);setMsg('已复制短链',true)}catch(_){setMsg('复制失败，请手动复制')}
+});
 $('loadBtn').addEventListener('click', loadInfo);
 $('saveBtn').addEventListener('click', save);
 $('delBtn').addEventListener('click', delLink);
@@ -954,7 +1336,7 @@ func (h *PublicHandler) GetManagedLink(c *gin.Context) {
 		Error(c, http.StatusNotFound, err.Error())
 		return
 	}
-	JSON(c, http.StatusOK, gin.H{"short_code": link.ShortCode, "url": url, "expires_at": link.ExpiresAt, "has_password": link.PasswordHash != "", "is_once": link.IsOnce, "visibility": link.Visibility, "qr_text": link.QRText, "qr_template": link.QRTemplate})
+	JSON(c, http.StatusOK, gin.H{"short_code": link.ShortCode, "url": url, "expires_at": link.ExpiresAt, "has_password": link.PasswordHash != "", "is_once": link.IsOnce, "status": link.Status, "click_count": link.ClickCount, "visibility": link.Visibility, "qr_text": link.QRText, "qr_template": link.QRTemplate})
 }
 
 func (h *PublicHandler) UpdateManagedLink(c *gin.Context) {

@@ -453,10 +453,13 @@ require_db_passwords_for_existing_volume() {
 }
 
 wait_for_app_ready() {
-    local logs
-    echo -e "${YELLOW}>>> 等待应用启动并检查数据库连接...${NC}"
+    local logs probe_host="${HTTP_BIND:-127.0.0.1}"
+    if [ -z "$probe_host" ] || [ "$probe_host" = "0.0.0.0" ]; then
+        probe_host="127.0.0.1"
+    fi
+    echo -e "${YELLOW}>>> 等待应用启动并检查数据库连接 (${probe_host}:${PORT})...${NC}"
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-        if curl -fsS "http://127.0.0.1:${PORT}/api/config" >/dev/null 2>&1; then
+        if curl -fsS "http://${probe_host}:${PORT}/api/config" >/dev/null 2>&1; then
             echo -e "${GREEN}✓ 应用已就绪${NC}"
             return 0
         fi
@@ -472,6 +475,339 @@ wait_for_app_ready() {
     echo -e "${RED}应用未在预期时间内就绪，最近日志如下：${NC}"
     compose logs --no-color --tail=120 app 2>/dev/null || true
     exit 1
+}
+
+# ── SafeLine (雷池 WAF) network detection & reachability probe ──
+validate_ipv4() {
+    local ip="$1" a b c d
+    [[ "$ip" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+    a="${BASH_REMATCH[1]}"; b="${BASH_REMATCH[2]}"; c="${BASH_REMATCH[3]}"; d="${BASH_REMATCH[4]}"
+    (( a <= 255 && b <= 255 && c <= 255 && d <= 255 ))
+}
+
+is_safeline_invalid_ip() {
+    local ip="$1"
+    [ -z "$ip" ] && return 0
+    case "$ip" in
+        0.0.0.0|127.*|::|::1|169.254.*) return 0 ;;
+    esac
+    return 1
+}
+
+host_can_bind_ipv4() {
+    local ip="$1"
+    validate_ipv4 "$ip" || return 1
+    python3 - "$ip" <<'PY' >/dev/null 2>&1
+import socket, sys
+ip = sys.argv[1]
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+try:
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind((ip, 0))
+    s.listen(1)
+finally:
+    s.close()
+PY
+}
+
+detect_safeline_container() {
+    local names name
+    names="$(docker ps --format '{{.Names}}' 2>/dev/null || true)"
+    [ -n "$names" ] || return 1
+    while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        if [[ "${name,,}" == *"safeline"* && "${name,,}" == *"tengine"* ]]; then
+            printf '%s\n' "$name"
+            return 0
+        fi
+    done <<< "$names"
+    while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        if [[ "${name,,}" == *"safeline"* ]]; then
+            printf '%s\n' "$name"
+            return 0
+        fi
+    done <<< "$names"
+    return 1
+}
+
+collect_safeline_candidate_ips() {
+    local container="${1:-}" raw="" net host_ips=""
+    if [ -n "$container" ]; then
+        raw+="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.Gateway}} {{end}}' "$container" 2>/dev/null || true) "
+    fi
+    while IFS= read -r net; do
+        [ -n "$net" ] || continue
+        if [[ "${net,,}" == *"safeline"* ]]; then
+            raw+="$(docker network inspect --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' "$net" 2>/dev/null || true) "
+        fi
+    done < <(docker network ls --format '{{.Name}}' 2>/dev/null || true)
+
+    raw+="$(docker network inspect --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' bridge 2>/dev/null || true) "
+    if command -v ip >/dev/null 2>&1; then
+        host_ips="$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 || true)"
+    elif command -v hostname >/dev/null 2>&1; then
+        host_ips="$(hostname -I 2>/dev/null || true)"
+    fi
+
+    RAW_CANDIDATES="$raw" HOST_IPS="$host_ips" python3 - <<'PY'
+import ipaddress, os
+
+seen = []
+def add(token):
+    token = token.strip()
+    if not token:
+        return
+    try:
+        addr = ipaddress.IPv4Address(token)
+    except ValueError:
+        return
+    if addr.is_loopback or addr.is_unspecified or addr.is_link_local or addr.is_multicast:
+        return
+    s = str(addr)
+    if s not in seen:
+        seen.append(s)
+
+# 1. SafeLine / Docker bridge gateways first (highest priority)
+for tok in os.environ.get("RAW_CANDIDATES", "").split():
+    add(tok)
+
+# 2. Private host IPs (172.16-31.*, 10.*, 192.168.*) before public IPs
+priv, pub = [], []
+for tok in os.environ.get("HOST_IPS", "").split():
+    try:
+        addr = ipaddress.IPv4Address(tok.strip())
+    except ValueError:
+        continue
+    if addr.is_loopback or addr.is_unspecified or addr.is_link_local or addr.is_multicast:
+        continue
+    (priv if addr.is_private else pub).append(str(addr))
+
+for s in priv + pub:
+    add(s)
+
+for s in seen:
+    print(s)
+PY
+}
+
+probe_safeline_ip() {
+    local container="$1" ip="$2"
+    [ -n "$container" ] || return 1
+    is_safeline_invalid_ip "$ip" && return 1
+    host_can_bind_ipv4 "$ip" || return 1
+
+    local nonce port_file probe_pid port resp=""
+    nonce="$(gencode)$(gencode)"
+    port_file="$(mktemp)"
+
+    python3 - "$ip" "$nonce" "$port_file" <<'PY' >/dev/null 2>&1 &
+import socket, sys
+
+ip, nonce, port_file = sys.argv[1], sys.argv[2], sys.argv[3]
+srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.settimeout(6.0)
+try:
+    srv.bind((ip, 0))
+    port = srv.getsockname()[1]
+    srv.listen(2)
+    with open(port_file, "w") as f:
+        f.write(str(port))
+    try:
+        conn, _ = srv.accept()
+        with conn:
+            conn.settimeout(2.0)
+            try:
+                conn.recv(256)
+            except Exception:
+                pass
+            body = f"SHORTLINK_SAFELINE_OK:{nonce}\n".encode()
+            resp = (
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+                + f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode()
+                + body
+            )
+            conn.sendall(resp)
+    except socket.timeout:
+        pass
+finally:
+    srv.close()
+PY
+    probe_pid=$!
+
+    port=""
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        if [ -s "$port_file" ]; then
+            port="$(cat "$port_file" 2>/dev/null || true)"
+            break
+        fi
+        sleep 0.1
+    done
+    rm -f "$port_file"
+
+    if ! validate_port "$port"; then
+        kill "$probe_pid" 2>/dev/null || true
+        wait "$probe_pid" 2>/dev/null || true
+        return 1
+    fi
+
+    # Probe from inside the SafeLine container using whichever tool exists.
+    resp="$(docker exec "$container" sh -c '
+ip="$1"; port="$2"
+if command -v curl >/dev/null 2>&1; then
+    curl -fsS --connect-timeout 2 --max-time 3 "http://${ip}:${port}/" 2>/dev/null && exit 0
+fi
+if command -v wget >/dev/null 2>&1; then
+    wget -qO- -T 3 "http://${ip}:${port}/" 2>/dev/null && exit 0
+fi
+if command -v bash >/dev/null 2>&1; then
+    bash -c "exec 3<>/dev/tcp/${ip}/${port} && printf \"GET / HTTP/1.0\r\n\r\n\" >&3 && cat <&3" 2>/dev/null && exit 0
+fi
+if command -v python3 >/dev/null 2>&1; then
+    python3 -c "import urllib.request,sys; print(urllib.request.urlopen(f\"http://{sys.argv[1]}:{sys.argv[2]}/\", timeout=3).read().decode())" "$ip" "$port" 2>/dev/null && exit 0
+fi
+if command -v nc >/dev/null 2>&1; then
+    printf "GET / HTTP/1.0\r\n\r\n" | nc -w 3 "$ip" "$port" 2>/dev/null && exit 0
+fi
+exit 1
+' -- "$ip" "$port" 2>/dev/null || true)"
+
+    kill "$probe_pid" 2>/dev/null || true
+    wait "$probe_pid" 2>/dev/null || true
+
+    [[ "$resp" == *"SHORTLINK_SAFELINE_OK:${nonce}"* ]]
+}
+
+# Finds an IP that the host can listen on AND SafeLine can reach.
+# Exit codes:
+#   0 = live-verified reachable from SafeLine container and bindable on host
+#   2 = bindable host/bridge candidate found, but live container probe did not pass
+#   1 = no usable candidate IP found
+find_safeline_listen_ip() {
+    local container="${1:-}" ip fallback=""
+    if [ -z "$container" ]; then
+        container="$(detect_safeline_container || true)"
+    fi
+    while IFS= read -r ip; do
+        [ -n "$ip" ] || continue
+        is_safeline_invalid_ip "$ip" && continue
+        if ! host_can_bind_ipv4 "$ip"; then
+            continue
+        fi
+        [ -z "$fallback" ] && fallback="$ip"
+        if [ -n "$container" ]; then
+            if probe_safeline_ip "$container" "$ip"; then
+                printf '%s\n' "$ip"
+                return 0
+            fi
+        fi
+    done < <(collect_safeline_candidate_ips "$container")
+
+    if [ -n "$fallback" ]; then
+        printf '%s\n' "$fallback"
+        return 2
+    fi
+    return 1
+}
+
+configure_http_bind() {
+    local safeline_container="" detected_ip="" probe_rc=1 mode_default="1" mode="" custom_ip=""
+    SAFELINE_MODE=false
+    SAFELINE_CONTAINER=""
+
+    safeline_container="$(detect_safeline_container || true)"
+    if [ -n "$safeline_container" ]; then
+        SAFELINE_CONTAINER="$safeline_container"
+        echo -e "${BLUE}>>> 检测到正在运行的雷池 (SafeLine) 容器: ${safeline_container}${NC}"
+        mode_default="2"
+    elif [ -n "${HTTP_BIND:-}" ] && ! is_safeline_invalid_ip "$HTTP_BIND"; then
+        mode_default="2"
+    fi
+
+    echo ""
+    echo -e "${YELLOW}>>> 服务监听地址配置 (HTTP_BIND)${NC}"
+    echo "  1) 本机回环 127.0.0.1（默认，适合本机 Nginx / Caddy 反代）"
+    echo "  2) 雷池 WAF (SafeLine) 模式（自动探测雷池容器可访问且本机可监听的网桥/内网 IP，避开 127.0.0.1 / 0.0.0.0）"
+    echo "  3) 自定义监听 IP（手动指定本机网卡 IP）"
+
+    while true; do
+        mode="$(ask "请选择监听模式 [1-3]" "$mode_default")"
+        case "$mode" in
+            1)
+                HTTP_BIND="127.0.0.1"
+                SAFELINE_MODE=false
+                echo -e "${GREEN}✓ 将监听回环地址 127.0.0.1:${PORT}${NC}"
+                return 0
+                ;;
+            2)
+                SAFELINE_MODE=true
+                echo -e "${YELLOW}>>> 正在检测雷池可访问且本机可监听的 IP ...${NC}"
+                set +e
+                detected_ip="$(find_safeline_listen_ip "$safeline_container")"
+                probe_rc=$?
+                set -e
+
+                if [ "$probe_rc" -eq 0 ] && [ -n "$detected_ip" ]; then
+                    echo -e "${GREEN}✓ 双向连通性实测通过：雷池容器 (${safeline_container}) 可直接访问 ${detected_ip}，且本机可监听该 IP${NC}"
+                elif [ "$probe_rc" -eq 2 ] && [ -n "$detected_ip" ]; then
+                    echo -e "${YELLOW}⚠ 已找到本机可监听的候选 IP: ${detected_ip}，但未从雷池容器完成实时连通验证${NC}"
+                    echo -e "${YELLOW}  如果宿主机启用了 UFW / firewalld，请确保放行来自 Docker/雷池网桥到 ${detected_ip}:${PORT} 的流量。${NC}"
+                else
+                    echo -e "${YELLOW}⚠ 未自动发现可用网桥/内网 IP，请手动输入雷池可访问的宿主机内网 IP（不能是 127.0.0.1 或 0.0.0.0）${NC}"
+                    detected_ip=""
+                fi
+
+                while true; do
+                    custom_ip="$(ask "雷池上游监听 IP（禁止 127.0.0.1 / 0.0.0.0）" "${detected_ip:-${HTTP_BIND:-}}")"
+                    custom_ip="$(sanitize "$custom_ip")"
+                    if ! validate_ipv4 "$custom_ip"; then
+                        echo -e "${RED}无效的 IPv4 地址，请重新输入${NC}"
+                        continue
+                    fi
+                    if is_safeline_invalid_ip "$custom_ip"; then
+                        echo -e "${RED}雷池容器无法通过 ${custom_ip} 访问宿主机服务，请输入网桥或内网 IP（如 172.30.0.1 / 172.22.222.1 / 172.17.0.1）${NC}"
+                        continue
+                    fi
+                    if ! host_can_bind_ipv4 "$custom_ip"; then
+                        echo -e "${RED}本机无法监听 ${custom_ip}（不是本机活跃网卡地址），请重新输入${NC}"
+                        continue
+                    fi
+                    if [ -n "$safeline_container" ] && [ "$custom_ip" != "$detected_ip" ]; then
+                        if probe_safeline_ip "$safeline_container" "$custom_ip"; then
+                            echo -e "${GREEN}✓ 双向连通性实测通过：雷池容器可直接访问 ${custom_ip}${NC}"
+                        else
+                            echo -e "${YELLOW}⚠ 暂未测通雷池容器到 ${custom_ip} 的连接（可能是防火墙拦截），仍将使用该可监听地址${NC}"
+                        fi
+                    fi
+                    HTTP_BIND="$custom_ip"
+                    echo -e "${GREEN}✓ 雷池模式已配置监听 ${HTTP_BIND}:${PORT}${NC}"
+                    return 0
+                done
+                ;;
+            3)
+                SAFELINE_MODE=false
+                while true; do
+                    custom_ip="$(ask "请输入监听 IPv4 地址" "${HTTP_BIND:-127.0.0.1}")"
+                    custom_ip="$(sanitize "$custom_ip")"
+                    if ! validate_ipv4 "$custom_ip"; then
+                        echo -e "${RED}无效的 IPv4 地址${NC}"
+                        continue
+                    fi
+                    if [ "$custom_ip" != "0.0.0.0" ] && ! host_can_bind_ipv4 "$custom_ip"; then
+                        echo -e "${RED}本机无法监听 ${custom_ip}，请检查本机网卡地址${NC}"
+                        continue
+                    fi
+                    HTTP_BIND="$custom_ip"
+                    echo -e "${GREEN}✓ 将监听 ${HTTP_BIND}:${PORT}${NC}"
+                    return 0
+                done
+                ;;
+            *)
+                echo -e "${RED}请输入 1、2 或 3${NC}"
+                ;;
+        esac
+    done
 }
 
 verify_code() {
@@ -692,11 +1028,13 @@ main() {
     done
 
     while true; do
-        PORT=$(ask "对外访问端口" "8080")
+        PORT=$(ask "对外访问端口" "${HTTP_PORT:-8080}")
         PORT=$(sanitize "$PORT")
         validate_port "$PORT" && break
         echo -e "${RED}无效端口，请输入 1-65535${NC}"
     done
+
+    configure_http_bind
 
     DB_USER=$(ask "数据库用户名" "${DB_USER:-shortlink}")
     DB_NAME=$(ask "数据库名称" "${DB_NAME:-shortlink}")
@@ -723,9 +1061,9 @@ main() {
         write_env_var ADMIN_SESSION_SECRET "$SESSION_SECRET"
         write_env_raw SERVER_PORT "$PORT"
         write_env_var SERVER_MODE release
-        echo "# Loopback-only. The container listens on 127.0.0.1:HTTP_PORT of the host —"
-        echo "# put nginx / a reverse proxy in front of it before exposing publicly."
-        write_env_var HTTP_BIND 127.0.0.1
+        echo "# Host bind address. Defaults to 127.0.0.1; set to a SafeLine/Docker bridge"
+        echo "# IP (e.g. 172.30.0.1 / 172.22.222.1) when proxied by SafeLine WAF."
+        write_env_var HTTP_BIND "${HTTP_BIND:-127.0.0.1}"
         write_env_raw HTTP_PORT "$PORT"
         write_env_var DB_USER "$DB_USER"
         write_env_var DB_PASSWORD "$DB_PASSWORD"
@@ -777,7 +1115,7 @@ main() {
         write_env_var WEBHOOK_URL "${WEBHOOK_URL:-}"
         write_env_var WEBHOOK_SECRET "${WEBHOOK_SECRET:-}"
     } > "$ENV_FILE"
-    echo -e "${GREEN}✓ ${ENV_FILE} 已生成 (绑定 127.0.0.1:${PORT})${NC}"
+    echo -e "${GREEN}✓ ${ENV_FILE} 已生成 (绑定 ${HTTP_BIND}:${PORT})${NC}"
 
     mkdir -p "$(dirname "$CONFIG_FILE")"
     cat > "$CONFIG_FILE" << ENDCFG
@@ -879,21 +1217,27 @@ PY
 
     python3 "$SCRIPT_DIR/scripts/lifecycle.py" record
     ADMIN_SUFFIX="$(get_current_admin_suffix || true)"
+    local display_host="${HTTP_BIND:-127.0.0.1}"
     echo ""
     echo -e "${GREEN}========================================${NC}"
     echo -e "${GREEN}   部署成功！${NC}"
     echo -e "${GREEN}========================================${NC}"
     echo ""
-    echo -e "📌 访问地址: ${BLUE}http://127.0.0.1:${PORT}${NC}"
+    echo -e "📌 访问地址: ${BLUE}http://${display_host}:${PORT}${NC}"
     echo -e "📌 管理员账号: ${BLUE}admin${NC}"
     echo -e "📌 管理员密码: ${BLUE}${ADMIN_PASSWORD}${NC}"
     if [ -n "${ADMIN_SUFFIX:-}" ]; then
         echo -e "📌 当前后缀: ${BLUE}${ADMIN_SUFFIX}${NC}"
-        echo -e "📌 管理后台: ${BLUE}http://127.0.0.1:${PORT}/${ADMIN_SUFFIX}/${NC}"
+        echo -e "📌 管理后台: ${BLUE}http://${display_host}:${PORT}/${ADMIN_SUFFIX}/${NC}"
     else
         echo -e "📌 管理后台: ${BLUE}请查看应用日志中的 Admin suffix${NC}"
     fi
-    echo -e "📌 已绑定回环 (127.0.0.1) — 外网访问请自行配置 Nginx 反代到 ${BLUE}127.0.0.1:${PORT}${NC}"
+    if [ "${SAFELINE_MODE:-false}" = "true" ] || [ "$display_host" != "127.0.0.1" ]; then
+        echo -e "📌 雷池 (SafeLine) 上游服务器请填写: ${BLUE}http://${display_host}:${PORT}${NC}"
+        echo -e "📌 提示: 雷池控制台开启反向代理后，建议确保防火墙仅放行雷池网桥访问 ${display_host}:${PORT}。"
+    else
+        echo -e "📌 已绑定回环 (127.0.0.1) — 外网访问请自行配置 Nginx 反代到 ${BLUE}127.0.0.1:${PORT}${NC}"
+    fi
     echo -e "📌 Cap 控制台: ${BLUE}http://127.0.0.1:${CAP_HTTP_PORT}${NC}（本机随机端口，不暴露公网）"
     echo -e "📌 Cap 公网页面/组件统一走 Shortlink 同域反代: ${BLUE}/cap/${NC}；反代公网时只需要把域名指向 Shortlink 主服务。"
     echo -e "📌 Cap 管理密钥已写入 .env 的 CAP_ADMIN_KEY；脚本会尽量自动创建 Site Key/Secret。"
@@ -925,9 +1269,31 @@ case "${1:-}" in
     --install-internal)
         main
         ;;
+    check-safeline)
+        sl_container="$(detect_safeline_container || true)"
+        if [ -n "$sl_container" ]; then
+            echo -e "${BLUE}检测到雷池容器: ${sl_container}${NC}"
+        else
+            echo -e "${YELLOW}未检测到运行中的雷池容器，将仅检测宿主机可监听的网桥/内网 IP${NC}"
+        fi
+        set +e
+        sl_ip="$(find_safeline_listen_ip "$sl_container")"
+        sl_rc=$?
+        set -e
+        if [ "$sl_rc" -eq 0 ] && [ -n "$sl_ip" ]; then
+            echo -e "${GREEN}✓ 推荐监听 IP（雷池容器实测可连通 + 本机可监听）: ${sl_ip}${NC}"
+            exit 0
+        elif [ "$sl_rc" -eq 2 ] && [ -n "$sl_ip" ]; then
+            echo -e "${YELLOW}⚠ 候选监听 IP（本机可监听，未完成容器实测）: ${sl_ip}${NC}"
+            exit 0
+        else
+            echo -e "${RED}✗ 未找到可用的监听 IP${NC}" >&2
+            exit 1
+        fi
+        ;;
     --help|-h)
         echo "Shortlink $(cat "$SCRIPT_DIR/VERSION")"
-        echo "用法: bash deploy.sh [install|upgrade|uninstall]"
+        echo "用法: bash deploy.sh [install|upgrade|uninstall|check-safeline]"
         echo "统一管理入口: bash manage.sh"
         ;;
     *)
